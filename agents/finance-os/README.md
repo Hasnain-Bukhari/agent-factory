@@ -109,6 +109,10 @@ Codex desktop or Telegram message
 
 For Telegram, natural-language interpretation runs through `codex exec` using the existing ChatGPT/Codex login. No OpenAI API key is required. Each interpretation run is ephemeral, read-only, and constrained by `telegram-output.schema.json`.
 
+Telegram summaries are rendered as compact, human-readable reports instead of JSON. Expense summaries include totals, transaction count, daily average, category bars, a daily trend sparkline, and the largest transactions. Requests such as `November expenses`, `expenses for the last 3 days`, and `summary of last month` are supported. Charts are rendered as text inside Telegram so financial data is not sent to an external charting service.
+
+Expense descriptions matching `Seven Eleven`, `7 Eleven`, `7-11`, or `7/11` are normalized to `7-Eleven`, categorized as `food_and_drinks`, and given the subcategory `convenience_store`.
+
 ## Requirements
 
 - macOS
@@ -299,7 +303,7 @@ node finance.mjs summary --kind investments
 node finance.mjs summary --kind preferences
 ```
 
-Income and expense summaries can be filtered with `--from YYYY-MM-DD` and `--to YYYY-MM-DD`.
+Income and expense summaries can be filtered with `--from YYYY-MM-DD`, `--to YYYY-MM-DD`, or `--month YYYY-MM`.
 
 ### Apply a validated command
 

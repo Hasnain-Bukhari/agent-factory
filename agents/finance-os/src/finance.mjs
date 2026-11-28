@@ -6,6 +6,7 @@ const EXPENSE_KEYWORDS = {
   transport: ['taxi', 'grab', 'fuel', 'petrol', 'train', 'bus'], health: ['doctor', 'hospital', 'medicine', 'pharmacy'],
   utilities: ['electric', 'water', 'internet', 'phone'], entertainment: ['movie', 'game', 'concert'], shopping: ['clothes', 'equipment', 'shopping']
 };
+const SEVEN_ELEVEN_PATTERN = /\b(?:7|seven)\s*[-/]?\s*(?:11|eleven)\b/i;
 
 const now = () => new Date().toISOString();
 const dateOnly = value => {
@@ -46,8 +47,15 @@ function required(value, name) { const text = String(value || '').trim(); if (!t
 export function categorizeExpense(description, preferences = {}) {
   const text = String(description || '').toLowerCase();
   for (const [needle, category] of Object.entries(preferences.category_rules || {})) if (text.includes(needle.toLowerCase())) return category;
+  if (SEVEN_ELEVEN_PATTERN.test(text)) return 'food_and_drinks';
   for (const [category, words] of Object.entries(EXPENSE_KEYWORDS)) if (words.some(word => text.includes(word))) return category;
   return 'other';
+}
+
+export function normalizeExpenseMerchant(description) {
+  const text = required(description, 'Expense description');
+  if (!SEVEN_ELEVEN_PATTERN.test(text)) return { description: text, category: null, subcategory: null };
+  return { description: text.replace(SEVEN_ELEVEN_PATTERN, '7-Eleven'), category: 'food_and_drinks', subcategory: 'convenience_store' };
 }
 
 function recordIncome(store, data) {
@@ -56,8 +64,8 @@ function recordIncome(store, data) {
   store.incomes.push(record); return record;
 }
 function recordExpense(store, data) {
-  const money = positiveAmount(data, store.preferences.currency), description = required(data.description || data.merchant, 'Expense description');
-  const record = { ...metadata(), ...money, date: dateOnly(data.date), description, category: data.category || categorizeExpense(description, store.preferences), payment_method: data.payment_method || '', notes: data.notes || '' };
+  const money = positiveAmount(data, store.preferences.currency), merchant = normalizeExpenseMerchant(data.description || data.merchant);
+  const record = { ...metadata(), ...money, date: dateOnly(data.date), description: merchant.description, category: merchant.category || data.category || categorizeExpense(merchant.description, store.preferences), subcategory: merchant.subcategory || data.subcategory || null, payment_method: data.payment_method || '', notes: data.notes || '' };
   store.expenses.push(record); return record;
 }
 function createGoal(store, data) {
@@ -135,7 +143,7 @@ function updateRecord(store, data) {
   const list = collection(store, data.record_type), record = list.find(item => item.id === data.id); if (!record) throw new Error('Record not found.');
   const changes = { ...(data.changes || {}) }; delete changes.id; delete changes.created_at;
   const allowed = {
-    income: ['amount', 'currency', 'date', 'source', 'category', 'notes'], expense: ['amount', 'currency', 'date', 'description', 'category', 'payment_method', 'notes'],
+    income: ['amount', 'currency', 'date', 'source', 'category', 'notes'], expense: ['amount', 'currency', 'date', 'description', 'category', 'subcategory', 'payment_method', 'notes'],
     goal: ['name', 'target_amount', 'currency', 'target_date', 'notes'], budget: ['limit', 'currency', 'month', 'category'],
     investment: ['amount', 'currency', 'date', 'action', 'asset', 'quantity', 'notes']
   }[data.record_type];
@@ -149,6 +157,12 @@ function updateRecord(store, data) {
   if ('target_amount' in changes) { changes.target_minor = toMinor(changes.target_amount, changes.currency || record.currency); if (BigInt(changes.target_minor) <= 0n) throw new Error('Goal target must be greater than zero.'); delete changes.target_amount; }
   if ('limit' in changes) { changes.limit_minor = toMinor(changes.limit, changes.currency || record.currency); if (BigInt(changes.limit_minor) <= 0n) throw new Error('Budget limit must be greater than zero.'); delete changes.limit; }
   if ('action' in changes && !['contribution', 'purchase', 'sale', 'withdrawal', 'dividend', 'valuation', 'target'].includes(changes.action)) throw new Error('Invalid investment action.');
+  if (data.record_type === 'expense') {
+    const merchant = normalizeExpenseMerchant(changes.description || record.description);
+    changes.description = merchant.description;
+    if (merchant.category) changes.category = merchant.category;
+    if (merchant.subcategory) changes.subcategory = merchant.subcategory;
+  }
   Object.assign(record, changes, { updated_at: now() }); return record;
 }
 function deleteRecord(store, data) {
@@ -159,24 +173,36 @@ function deleteRecord(store, data) {
 const inRange = (date, from, to) => (!from || date >= from) && (!to || date <= to);
 const totals = (records, field = 'amount_minor') => Object.fromEntries([...records.reduce((map, item) => map.set(item.currency, (map.get(item.currency) || 0n) + BigInt(item[field])), new Map())].map(([code, value]) => [code, { amount_minor: value.toString(), amount: fromMinor(value, code) }]));
 
+function summaryRange(options) {
+  const month = options.month == null ? null : String(options.month);
+  if (month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error('Summary month must use YYYY-MM.');
+  const monthFrom = month ? `${month}-01` : null;
+  const monthTo = month ? new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10) : null;
+  return {
+    from: options.from ? dateOnly(options.from) : monthFrom,
+    to: options.to ? dateOnly(options.to) : monthTo,
+    month
+  };
+}
+
 export function summarize(store, kind = 'overview', options = {}) {
-  const from = options.from ? dateOnly(options.from) : null, to = options.to ? dateOnly(options.to) : null;
+  const { from, to, month } = summaryRange(options), period = { from, to, month };
   if (kind === 'income') {
-    const records = store.incomes.filter(item => inRange(item.date, from, to)); return { kind, totals: totals(records), records, by_month: periodTotals(records, 7), by_year: periodTotals(records, 4), by_source: groupTotals(records, 'source'), by_category: groupTotals(records, 'category') };
+    const records = store.incomes.filter(item => inRange(item.date, from, to)); return { kind, period, totals: totals(records), records, by_month: periodTotals(records, 7), by_year: periodTotals(records, 4), by_source: groupTotals(records, 'source'), by_category: groupTotals(records, 'category') };
   }
   if (kind === 'expenses') {
-    const records = store.expenses.filter(item => inRange(item.date, from, to)); return { kind, totals: totals(records), records, by_day: periodTotals(records, 10), by_week: periodTotals(records, isoWeek), by_month: periodTotals(records, 7), by_year: periodTotals(records, 4), by_category: groupTotals(records, 'category') };
+    const records = store.expenses.filter(item => inRange(item.date, from, to)); return { kind, period, totals: totals(records), records, by_day: periodTotals(records, 10), by_week: periodTotals(records, isoWeek), by_month: periodTotals(records, 7), by_year: periodTotals(records, 4), by_category: groupTotals(records, 'category') };
   }
   if (kind === 'goals') return { kind, goals: store.goals.map(goal => { const allocated = goal.allocations.reduce((sum, item) => sum + BigInt(item.amount_minor), 0n); return { ...goal, allocated_minor: allocated.toString(), allocated: fromMinor(allocated, goal.currency), remaining_minor: (BigInt(goal.target_minor) - allocated).toString(), remaining: fromMinor(BigInt(goal.target_minor) - allocated, goal.currency), utilization: Number(allocated * 10000n / BigInt(goal.target_minor)) / 100 }; }) };
   if (kind === 'budgets') return budgetSummary(store, options.month);
   if (kind === 'investments') return investmentSummary(store);
   if (kind === 'preferences') return { kind, preferences: store.preferences };
-  return { kind: 'overview', income: totals(store.incomes.filter(item => inRange(item.date, from, to))), expenses: totals(store.expenses.filter(item => inRange(item.date, from, to))), goals: summarize(store, 'goals').goals, budgets: budgetSummary(store, options.month).budgets, investments: investmentSummary(store).assets };
+  return { kind: 'overview', period, income: totals(store.incomes.filter(item => inRange(item.date, from, to))), expenses: totals(store.expenses.filter(item => inRange(item.date, from, to))), goals: summarize(store, 'goals').goals, budgets: budgetSummary(store, options.month).budgets, investments: investmentSummary(store).assets };
 }
 
 function groupTotals(records, key) {
   const groups = {};
-  for (const item of records) { const label = item[key] || 'other'; groups[label] ||= {}; groups[label][item.currency] = (BigInt(groups[label][item.currency]?.amount_minor || 0) + BigInt(item.amount_minor)).toString(); }
+  for (const item of records) { const label = item[key] || 'other'; groups[label] ||= {}; groups[label][item.currency] = (BigInt(groups[label][item.currency] || 0) + BigInt(item.amount_minor)).toString(); }
   for (const values of Object.values(groups)) for (const [code, amount_minor] of Object.entries(values)) values[code] = { amount_minor, amount: fromMinor(amount_minor, code) };
   return groups;
 }

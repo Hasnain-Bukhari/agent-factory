@@ -12,6 +12,7 @@
     "source": { "type": ["string", "null"] },
     "description": { "type": ["string", "null"] },
     "category": { "type": ["string", "null"] },
+    "subcategory": { "type": ["string", "null"] },
     "notes": { "type": ["string", "null"] },
     "goal_name": { "type": ["string", "null"] },
     "target_date": { "type": ["string", "null"] },
@@ -25,5 +26,5 @@
     "preference_value": { "type": ["string", "null"] },
     "reply": { "type": "string" }
   },
-  "required": ["action", "record_type", "id", "target_text", "amount", "currency", "date", "source", "description", "category", "notes", "goal_name", "target_date", "month", "investment_action", "asset", "query_kind", "from", "to", "preference_key", "preference_value", "reply"]
+  "required": ["action", "record_type", "id", "target_text", "amount", "currency", "date", "source", "description", "category", "subcategory", "notes", "goal_name", "target_date", "month", "investment_action", "asset", "query_kind", "from", "to", "preference_key", "preference_value", "reply"]
 }

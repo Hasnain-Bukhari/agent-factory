@@ -20,6 +20,7 @@ These instructions apply to the whole repository. A nested `AGENTS.md` may add s
 
 ## Change discipline
 
+- Before making any repository change, explain the exact proposed scope and obtain the user's explicit confirmation. Do not infer permission to add adjacent features, interfaces, dependencies, runtimes, previews, or other scope expansions.
 - Inspect existing files before editing and preserve unrelated work.
 - Prefer small, reversible changes with documented assumptions.
 - Validate changed schemas and skills with the repository's available checks.

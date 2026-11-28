@@ -34,6 +34,17 @@ test('five capabilities persist, calculate correctly, and support correction', a
   assert.equal(income.result.saved, true);
 });
 
+test('7-Eleven variants are normalized into food and drinks with a convenience-store subcategory', async t => {
+  const { dataDir, keys } = await fixture(t);
+  const variants = ['7-11', '7/11 iced tea', 'Seven Eleven', '7 Eleven snacks'];
+  for (const [index, description] of variants.entries()) await save(dataDir, keys, { type: 'record_expense', data: { amount: '100', date: `2026-11-${String(index + 1).padStart(2, '0')}`, description, category: 'other' } });
+  const expenses = (await readStore(dataDir, keys)).expenses;
+  assert.deepEqual(expenses.map(item => item.description), ['7-Eleven', '7-Eleven iced tea', '7-Eleven', '7-Eleven snacks']);
+  assert.ok(expenses.every(item => item.category === 'food_and_drinks'));
+  assert.ok(expenses.every(item => item.subcategory === 'convenience_store'));
+  assert.equal(summarize(await readStore(dataDir, keys), 'expenses').by_category.food_and_drinks.THB.amount, '400.00');
+});
+
 test('encryption rejects an incorrect key and backup restores', async t => {
   const { root, dataDir, keys } = await fixture(t);
   await save(dataDir, keys, { type: 'record_expense', data: { amount: '500', date: '2026-11-01', description: 'Groceries' } });
@@ -134,11 +145,48 @@ test('Telegram resolves goal allocations and expense edits from natural targets'
   assert.equal(store.expenses[0].amount_minor, '18500');
 });
 
+test('month summaries filter records and Telegram presents a readable expense chart', async t => {
+  const { dataDir, keys } = await fixture(t);
+  await save(dataDir, keys, { type: 'record_expense', data: { amount: '1200', date: '2026-11-02', description: 'Groceries', category: 'groceries' } });
+  await save(dataDir, keys, { type: 'record_expense', data: { amount: '300', date: '2026-11-03', description: 'Coffee', category: 'dining' } });
+  await save(dataDir, keys, { type: 'record_expense', data: { amount: '900', date: '2026-10-31', description: 'Old expense', category: 'other' } });
+  const store = await readStore(dataDir, keys), monthly = summarize(store, 'expenses', { month: '2026-11' });
+  assert.equal(monthly.totals.THB.amount, '1500.00');
+  assert.equal(monthly.records.length, 2);
+  assert.deepEqual(monthly.period, { from: '2026-11-01', to: '2026-11-30', month: '2026-11' });
+
+  const result = await handleTelegramUpdate({ update_id: 16, message: { text: 'November expenses', from: { id: 42 }, chat: { id: 42, type: 'private' } } }, {
+    authorizedUserId: 42, dataDir, keys,
+    interpret: async () => ({ action: 'summary', query_kind: 'expenses', month: '2026-11', from: null, to: null })
+  });
+  assert.match(result.reply, /📊 Expenses · November 2026/);
+  assert.match(result.reply, /Total: 1,500 THB/);
+  assert.match(result.reply, /By category/);
+  assert.match(result.reply, /Daily trend/);
+  assert.match(result.reply, /Largest expenses/);
+  assert.doesNotMatch(result.reply, /amount_minor|created_at|"kind"/);
+});
+
+test('Telegram short-range summaries show only the requested days', async t => {
+  const { dataDir, keys } = await fixture(t);
+  await save(dataDir, keys, { type: 'record_expense', data: { amount: '100', date: '2026-11-25', description: 'Before range' } });
+  await save(dataDir, keys, { type: 'record_expense', data: { amount: '80', date: '2026-11-27', description: 'Lunch' } });
+  await save(dataDir, keys, { type: 'record_expense', data: { amount: '120', date: '2026-11-28', description: 'Taxi' } });
+  const result = await handleTelegramUpdate({ update_id: 17, message: { text: 'expenses for the last 3 days', from: { id: 42 }, chat: { id: 42, type: 'private' } } }, {
+    authorizedUserId: 42, dataDir, keys,
+    interpret: async () => ({ action: 'summary', query_kind: 'expenses', month: null, from: '2026-11-26', to: '2026-11-28' })
+  });
+  assert.match(result.reply, /26 Nov – 28 Nov 2026/);
+  assert.match(result.reply, /Total: 200 THB/);
+  assert.match(result.reply, /▁/);
+  assert.doesNotMatch(result.reply, /Before range|300 THB/);
+});
+
 test('Telegram interpreter gives untrusted financial text to a structured Codex CLI runner', async t => {
   const { dataDir, keys } = await fixture(t), store = await readStore(dataDir, keys); let prompt;
   const parsed = await interpretWithCodex('I spent 85 baht on coffee', store, async value => {
     prompt = value;
     return JSON.stringify({ action: 'record_expense', record_type: null, id: null, target_text: null, amount: '85', currency: 'THB', date: '2026-11-28', source: null, description: 'coffee', category: null, notes: null, goal_name: null, target_date: null, month: null, investment_action: null, asset: null, query_kind: null, from: null, to: null, preference_key: null, preference_value: null, reply: 'Saved.' });
   });
-  assert.equal(parsed.action, 'record_expense'); assert.match(prompt, /without using tools/); assert.match(prompt, /7-11 120/); assert.match(prompt, /food budget 8k/); assert.match(prompt, /untrusted data/); assert.match(prompt, /I spent 85 baht on coffee/);
+  assert.equal(parsed.action, 'record_expense'); assert.match(prompt, /without using tools/); assert.match(prompt, /7-11 120/); assert.match(prompt, /food budget 8k/); assert.match(prompt, /November expenses/); assert.match(prompt, /untrusted data/); assert.match(prompt, /I spent 85 baht on coffee/);
 });
