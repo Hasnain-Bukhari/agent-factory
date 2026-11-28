@@ -28,6 +28,7 @@ Use `node finance.mjs list --type income|expense|goal|budget|investment` to find
 ## Interpret requests
 
 - Classify ordinary earnings as income and ordinary consumption as expenses. Expense category rules in preferences take priority; otherwise use the built-in simple classifier.
+- Normalize categories across expenses, income, budgets, updates, and category rules. Ignore differences in case, punctuation, spacing, `&` versus `and`, and known singular/plural aliases. Store canonical snake_case values and reuse an existing canonical category instead of creating a duplicate.
 - Goal allocations are progress, never income or expenses.
 - Investment purchases, sales, contributions, withdrawals, dividends, valuations, and targets are investment records, not living expenses. Do not invent profit when valuation or basis is missing.
 - Interpret short raw input naturally. For new income or expenses, use today and the confirmed currency when omitted; for budgets, use the current month when omitted. Expand common amount shorthand such as `8k` to `8000`.

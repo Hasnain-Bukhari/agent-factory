@@ -113,6 +113,8 @@ Telegram summaries are rendered as compact, human-readable reports instead of JS
 
 Expense descriptions matching `Seven Eleven`, `7 Eleven`, `7-11`, or `7/11` are normalized to `7-Eleven`, categorized as `food_and_drinks`, and given the subcategory `convenience_store`.
 
+All category inputs are normalized before saving. Capitalization, punctuation, spaces, `&` versus `and`, and known singular/plural aliases resolve to one canonical snake_case category. For example, `food and drink`, `Food & Drinks`, and `food` become `food_and_drinks`; `transportation` becomes `transport`; and `miscellaneous` becomes `other`. The same normalization applies to expenses, income, budgets, corrections, and saved category rules.
+
 ## Requirements
 
 - macOS

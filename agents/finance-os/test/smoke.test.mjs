@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { applyCommand, summarize } from '../src/finance.mjs';
+import { applyCommand, normalizeCategory, summarize } from '../src/finance.mjs';
 import { createBackup, initialize, MemoryKeyProvider, readStore, restoreBackup, updateStore } from '../src/storage.mjs';
 import { GENERIC_ERROR_REPLY, handleTelegramUpdate, handleTelegramUpdateSafely, interpretWithCodex } from '../src/telegram.mjs';
 
@@ -43,6 +43,30 @@ test('7-Eleven variants are normalized into food and drinks with a convenience-s
   assert.ok(expenses.every(item => item.category === 'food_and_drinks'));
   assert.ok(expenses.every(item => item.subcategory === 'convenience_store'));
   assert.equal(summarize(await readStore(dataDir, keys), 'expenses').by_category.food_and_drinks.THB.amount, '400.00');
+});
+
+test('category aliases normalize consistently across expenses, income, budgets, rules, and custom names', async t => {
+  const { dataDir, keys } = await fixture(t);
+  for (const value of ['food and drink', 'Food & Drinks', 'FOOD_AND_DRINKS', 'food']) assert.equal(normalizeCategory(value), 'food_and_drinks');
+  assert.equal(normalizeCategory('Transportation'), 'transport');
+  assert.equal(normalizeCategory('Utility'), 'utilities');
+  assert.equal(normalizeCategory('Miscellaneous'), 'other');
+  assert.equal(normalizeCategory('Personal Care'), 'personal_care');
+  assert.equal(normalizeCategory('personal-care'), 'personal_care');
+
+  for (const [index, category] of ['food and drink', 'Food & Drinks', 'food'].entries()) await save(dataDir, keys, { type: 'record_expense', data: { amount: '100', date: `2026-11-${String(index + 1).padStart(2, '0')}`, description: `Meal ${index}`, category } });
+  await save(dataDir, keys, { type: 'record_income', data: { amount: '1000', date: '2026-11-01', source: 'Side project', category: 'Side-Income' } });
+  await save(dataDir, keys, { type: 'create_budget', data: { amount: '500', month: '2026-11', category: 'Transportation' } });
+  await save(dataDir, keys, { type: 'create_budget', data: { amount: '600', month: '2026-11', category: 'transport' } });
+  await save(dataDir, keys, { type: 'set_preference', data: { key: 'category_rules', value: { market: 'Food & Drink', clinic: 'Health Care' } } });
+
+  const store = await readStore(dataDir, keys);
+  assert.equal(summarize(store, 'expenses').by_category.food_and_drinks.THB.amount, '300.00');
+  assert.equal(store.incomes[0].category, 'side_income');
+  assert.equal(store.budgets.length, 1);
+  assert.equal(store.budgets[0].category, 'transport');
+  assert.equal(store.budgets[0].limit_minor, '60000');
+  assert.deepEqual(store.preferences.category_rules, { market: 'food_and_drinks', clinic: 'health' });
 });
 
 test('encryption rejects an incorrect key and backup restores', async t => {

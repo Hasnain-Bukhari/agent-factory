@@ -7,6 +7,21 @@ const EXPENSE_KEYWORDS = {
   utilities: ['electric', 'water', 'internet', 'phone'], entertainment: ['movie', 'game', 'concert'], shopping: ['clothes', 'equipment', 'shopping']
 };
 const SEVEN_ELEVEN_PATTERN = /\b(?:7|seven)\s*[-/]?\s*(?:11|eleven)\b/i;
+const CATEGORY_ALIASES = {
+  food: 'food_and_drinks', foods: 'food_and_drinks', drink: 'food_and_drinks', drinks: 'food_and_drinks', food_and_drink: 'food_and_drinks', food_and_drinks: 'food_and_drinks',
+  grocery: 'groceries', groceries: 'groceries', supermarket: 'groceries', supermarkets: 'groceries',
+  transport: 'transport', transportation: 'transport', commute: 'transport', commuting: 'transport',
+  home: 'housing', house: 'housing', housing: 'housing', rent: 'housing',
+  healthcare: 'health', health_care: 'health', medical: 'health', health: 'health',
+  utility: 'utilities', utilities: 'utilities', household_bills: 'utilities',
+  entertainment: 'entertainment', leisure: 'entertainment', recreation: 'entertainment',
+  shop: 'shopping', shops: 'shopping', retail: 'shopping', shopping: 'shopping',
+  subscription: 'subscriptions', subscriptions: 'subscriptions',
+  gift: 'gifts', gifts: 'gifts', donation: 'donations', donations: 'donations',
+  education: 'education', school: 'education', childcare: 'childcare', child_care: 'childcare',
+  insurance: 'insurance', tax: 'taxes', taxes: 'taxes', pet: 'pets', pets: 'pets', pet_care: 'pets',
+  misc: 'other', miscellaneous: 'other', others: 'other', uncategorized: 'other', unknown: 'other', other: 'other'
+};
 
 const now = () => new Date().toISOString();
 const dateOnly = value => {
@@ -44,11 +59,18 @@ function positiveAmount(data, fallbackCurrency) {
 function metadata() { const at = now(); return { id: randomUUID(), created_at: at, updated_at: at }; }
 function required(value, name) { const text = String(value || '').trim(); if (!text) throw new Error(`${name} is required.`); return text; }
 
+export function normalizeCategory(value) {
+  const text = String(value || '').trim();
+  if (!text) return null;
+  const key = text.normalize('NFKD').replace(/\p{Diacritic}/gu, '').toLowerCase().replaceAll('&', ' and ').replace(/['’]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').replace(/_+/g, '_');
+  return CATEGORY_ALIASES[key] || key || null;
+}
+
 export function categorizeExpense(description, preferences = {}) {
   const text = String(description || '').toLowerCase();
-  for (const [needle, category] of Object.entries(preferences.category_rules || {})) if (text.includes(needle.toLowerCase())) return category;
+  for (const [needle, category] of Object.entries(preferences.category_rules || {})) if (text.includes(needle.toLowerCase())) return normalizeCategory(category);
   if (SEVEN_ELEVEN_PATTERN.test(text)) return 'food_and_drinks';
-  for (const [category, words] of Object.entries(EXPENSE_KEYWORDS)) if (words.some(word => text.includes(word))) return category;
+  for (const [category, words] of Object.entries(EXPENSE_KEYWORDS)) if (words.some(word => text.includes(word))) return normalizeCategory(category);
   return 'other';
 }
 
@@ -60,12 +82,12 @@ export function normalizeExpenseMerchant(description) {
 
 function recordIncome(store, data) {
   const money = positiveAmount(data, store.preferences.currency);
-  const record = { ...metadata(), ...money, date: dateOnly(data.date), source: required(data.source, 'Income source'), category: data.category || 'other', notes: data.notes || '' };
+  const record = { ...metadata(), ...money, date: dateOnly(data.date), source: required(data.source, 'Income source'), category: normalizeCategory(data.category) || 'other', notes: data.notes || '' };
   store.incomes.push(record); return record;
 }
 function recordExpense(store, data) {
   const money = positiveAmount(data, store.preferences.currency), merchant = normalizeExpenseMerchant(data.description || data.merchant);
-  const record = { ...metadata(), ...money, date: dateOnly(data.date), description: merchant.description, category: merchant.category || data.category || categorizeExpense(merchant.description, store.preferences), subcategory: merchant.subcategory || data.subcategory || null, payment_method: data.payment_method || '', notes: data.notes || '' };
+  const record = { ...metadata(), ...money, date: dateOnly(data.date), description: merchant.description, category: normalizeCategory(merchant.category || data.category || categorizeExpense(merchant.description, store.preferences)) || 'other', subcategory: merchant.subcategory || data.subcategory || null, payment_method: data.payment_method || '', notes: data.notes || '' };
   store.expenses.push(record); return record;
 }
 function createGoal(store, data) {
@@ -83,7 +105,7 @@ function allocateGoal(store, data) {
 function createBudget(store, data) {
   const money = positiveAmount(data, store.preferences.currency), month = String(data.month || '');
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error('Budget month must use YYYY-MM.');
-  const category = data.category || null;
+  const category = normalizeCategory(data.category);
   const existing = store.budgets.find(item => item.month === month && item.category === category && item.currency === money.currency);
   if (existing) { existing.limit_minor = money.amount_minor; existing.updated_at = now(); return existing; }
   const record = { ...metadata(), month, category, limit_minor: money.amount_minor, currency: money.currency };
@@ -118,6 +140,13 @@ export function applyCommand(store, command) {
       if (key === 'currency') value = currency(value);
       if (key === 'timezone') { try { new Intl.DateTimeFormat('en', { timeZone: value }).format(); } catch { throw new Error('A valid IANA timezone is required.'); } }
       if (key === 'category_rules' && (!value || typeof value !== 'object' || Array.isArray(value))) throw new Error('Category rules must be an object mapping text to category names.');
+      if (key === 'category_rules') {
+        value = Object.fromEntries(Object.entries(value).map(([needle, category]) => {
+          const normalized = normalizeCategory(category);
+          if (!String(needle).trim() || !normalized) throw new Error('Category rules require non-empty match text and category names.');
+          return [needle, normalized];
+        }));
+      }
       store.preferences[key] = value; result = { key, value }; break;
     }
     case 'update_record': result = updateRecord(store, command.data || {}); break;
@@ -157,6 +186,7 @@ function updateRecord(store, data) {
   if ('target_amount' in changes) { changes.target_minor = toMinor(changes.target_amount, changes.currency || record.currency); if (BigInt(changes.target_minor) <= 0n) throw new Error('Goal target must be greater than zero.'); delete changes.target_amount; }
   if ('limit' in changes) { changes.limit_minor = toMinor(changes.limit, changes.currency || record.currency); if (BigInt(changes.limit_minor) <= 0n) throw new Error('Budget limit must be greater than zero.'); delete changes.limit; }
   if ('action' in changes && !['contribution', 'purchase', 'sale', 'withdrawal', 'dividend', 'valuation', 'target'].includes(changes.action)) throw new Error('Invalid investment action.');
+  if ('category' in changes) changes.category = normalizeCategory(changes.category);
   if (data.record_type === 'expense') {
     const merchant = normalizeExpenseMerchant(changes.description || record.description);
     changes.description = merchant.description;
