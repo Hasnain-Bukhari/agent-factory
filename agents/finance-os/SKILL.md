@@ -30,7 +30,9 @@ Use `node finance.mjs list --type income|expense|goal|budget|investment` to find
 - Classify ordinary earnings as income and ordinary consumption as expenses. Expense category rules in preferences take priority; otherwise use the built-in simple classifier.
 - Goal allocations are progress, never income or expenses.
 - Investment purchases, sales, contributions, withdrawals, dividends, valuations, and targets are investment records, not living expenses. Do not invent profit when valuation or basis is missing.
-- Ask only when a required amount, date, source/object, currency, or correction target cannot be resolved. Use the confirmed defaults otherwise.
+- Interpret short raw input naturally. For new income or expenses, use today and the confirmed currency when omitted; for budgets, use the current month when omitted. Expand common amount shorthand such as `8k` to `8000`.
+- Treat common merchant variants such as `Seven Eleven`, `7 Eleven`, `7-11`, and `7/11` as the same target. Resolve corrections, deletions, and goal allocations by a unique ID, ID prefix, or natural description; ask when multiple records match.
+- Ask only when a required amount, source/object, or target cannot be resolved after using confirmed defaults. Goal target dates remain optional.
 - For corrections, retrieve the record first and update by stable ID. Ask for explicit confirmation immediately before deletion, backup restoration, or any externally visible action.
 - Remember only confirmed currency, timezone, or category rules as preferences. Conversation history is not authoritative memory.
 

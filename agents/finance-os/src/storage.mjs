@@ -33,7 +33,7 @@ export function emptyStore() {
   return {
     version: 1,
     preferences: { currency: 'THB', timezone: 'Asia/Bangkok', category_rules: {} },
-    incomes: [], expenses: [], goals: [], budgets: [], investments: [], processed_messages: []
+    incomes: [], expenses: [], goals: [], budgets: [], investments: [], processed_messages: [], pending_action: null
   };
 }
 

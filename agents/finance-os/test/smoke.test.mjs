@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { applyCommand, summarize } from '../src/finance.mjs';
 import { createBackup, initialize, MemoryKeyProvider, readStore, restoreBackup, updateStore } from '../src/storage.mjs';
-import { handleTelegramUpdate, interpretWithCodex } from '../src/telegram.mjs';
+import { GENERIC_ERROR_REPLY, handleTelegramUpdate, handleTelegramUpdateSafely, interpretWithCodex } from '../src/telegram.mjs';
 
 async function fixture(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'finance-os-')); t.after(() => rm(root, { recursive: true, force: true }));
@@ -66,15 +66,30 @@ test('authorized Telegram writes use the shared store and ignore replay', async 
   assert.equal((await readStore(dataDir, keys)).expenses.length, 1); assert.equal(calls, 1);
 });
 
-test('Telegram bulk expense deletion requires the exact confirmation and preserves other records', async t => {
+test('Telegram returns one clean generic reply when message processing fails', async t => {
+  const { dataDir, keys } = await fixture(t); let logged;
+  const update = { update_id: 70, message: { text: 'coffee 85', from: { id: 42 }, chat: { id: 42, type: 'private' } } };
+  const result = await handleTelegramUpdateSafely(update, {
+    authorizedUserId: 42, dataDir, keys,
+    interpret: async () => { throw new Error('synthetic internal detail'); },
+    onError: error => logged = error.message
+  });
+  assert.equal(result.failed, true);
+  assert.equal(result.reply, GENERIC_ERROR_REPLY);
+  assert.doesNotMatch(result.reply, /synthetic|schema|stack|error/i);
+  assert.equal(logged, 'synthetic internal detail');
+  assert.equal((await readStore(dataDir, keys)).expenses.length, 0);
+});
+
+test('Telegram bulk expense deletion requires a pending request and one confirmation', async t => {
   const { dataDir, keys } = await fixture(t);
   await save(dataDir, keys, { type: 'record_expense', data: { amount: '85', date: '2026-11-27', description: 'coffee' } });
   await save(dataDir, keys, { type: 'record_income', data: { amount: '50000', date: '2026-11-01', source: 'salary' } });
   const request = { update_id: 8, message: { text: 'delete all expenses', from: { id: 42 }, chat: { id: 42, type: 'private' } } };
-  const prompted = await handleTelegramUpdate(request, { authorizedUserId: 42, dataDir, keys, interpret: async () => ({ action: 'delete_record', record_type: 'expense', id: null }) });
-  assert.match(prompted.reply, /CONFIRM DELETE ALL EXPENSES/);
+  const prompted = await handleTelegramUpdate(request, { authorizedUserId: 42, dataDir, keys, interpret: async () => ({ action: 'delete_all_expenses' }) });
+  assert.match(prompted.reply, /Reply yes or confirmed/);
   assert.equal((await readStore(dataDir, keys)).expenses.length, 1);
-  const confirmation = { update_id: 9, message: { text: 'CONFIRM DELETE ALL EXPENSES', from: { id: 42 }, chat: { id: 42, type: 'private' } } };
+  const confirmation = { update_id: 9, message: { text: 'confirmed', from: { id: 42 }, chat: { id: 42, type: 'private' } } };
   const deleted = await handleTelegramUpdate(confirmation, { authorizedUserId: 42, dataDir, keys, interpret: async () => { throw new Error('confirmation must bypass interpretation'); } });
   const store = await readStore(dataDir, keys);
   assert.match(deleted.reply, /Deleted 1 expense record/);
@@ -82,11 +97,48 @@ test('Telegram bulk expense deletion requires the exact confirmation and preserv
   assert.equal(store.incomes.length, 1);
 });
 
+test('Telegram deletes one naturally matched expense only after confirmation', async t => {
+  const { dataDir, keys } = await fixture(t);
+  await save(dataDir, keys, { type: 'record_expense', data: { amount: '120', date: '2026-11-28', description: '7-Eleven' } });
+  await save(dataDir, keys, { type: 'record_expense', data: { amount: '85', date: '2026-11-28', description: 'Coffee' } });
+  const request = { update_id: 10, message: { text: 'delete the seven eleven expense', from: { id: 42 }, chat: { id: 42, type: 'private' } } };
+  const prompted = await handleTelegramUpdate(request, { authorizedUserId: 42, dataDir, keys, interpret: async () => ({ action: 'delete_record', record_type: 'expense', id: null, target_text: 'seven eleven' }) });
+  assert.match(prompted.reply, /7-Eleven/); assert.match(prompted.reply, /Reply yes or confirmed/);
+  assert.equal((await readStore(dataDir, keys)).expenses.length, 2);
+  const confirmation = { update_id: 11, message: { text: 'Yes', from: { id: 42 }, chat: { id: 42, type: 'private' } } };
+  const deleted = await handleTelegramUpdate(confirmation, { authorizedUserId: 42, dataDir, keys, interpret: async () => { throw new Error('confirmation must bypass interpretation'); } });
+  assert.match(deleted.reply, /Deleted .*7-Eleven/);
+  const remaining = (await readStore(dataDir, keys)).expenses;
+  assert.equal(remaining.length, 1); assert.equal(remaining[0].description, 'Coffee');
+});
+
+test('Telegram accepts a unique ID prefix and never deletes on an unbound yes', async t => {
+  const { dataDir, keys } = await fixture(t);
+  const expense = await save(dataDir, keys, { type: 'record_expense', data: { amount: '90', date: '2026-11-28', description: 'Lunch' } });
+  const unbound = await handleTelegramUpdate({ update_id: 12, message: { text: 'yes', from: { id: 42 }, chat: { id: 42, type: 'private' } } }, { authorizedUserId: 42, dataDir, keys, interpret: async () => { throw new Error('yes must bypass interpretation'); } });
+  assert.match(unbound.reply, /no pending action/i); assert.equal((await readStore(dataDir, keys)).expenses.length, 1);
+  const prefix = expense.result.result.id.slice(0, 8);
+  const request = { update_id: 13, message: { text: `delete expense ${prefix}`, from: { id: 42 }, chat: { id: 42, type: 'private' } } };
+  const prompted = await handleTelegramUpdate(request, { authorizedUserId: 42, dataDir, keys, interpret: async () => ({ action: 'delete_record', record_type: 'expense', id: prefix, target_text: null }) });
+  assert.match(prompted.reply, /Lunch/);
+});
+
+test('Telegram resolves goal allocations and expense edits from natural targets', async t => {
+  const { dataDir, keys } = await fixture(t);
+  await save(dataDir, keys, { type: 'create_goal', data: { name: 'Emergency Fund', target_amount: '300000' } });
+  await save(dataDir, keys, { type: 'record_expense', data: { amount: '120', date: '2026-11-28', description: '7/11' } });
+  await handleTelegramUpdate({ update_id: 14, message: { text: 'save 5k toward emergency fund', from: { id: 42 }, chat: { id: 42, type: 'private' } } }, { authorizedUserId: 42, dataDir, keys, interpret: async () => ({ action: 'allocate_goal', id: null, target_text: 'emergency fund', goal_name: 'emergency fund', amount: '5000', date: '2026-11-28', notes: '', reply: 'Saved.' }) });
+  await handleTelegramUpdate({ update_id: 15, message: { text: 'change seven eleven expense to 185', from: { id: 42 }, chat: { id: 42, type: 'private' } } }, { authorizedUserId: 42, dataDir, keys, interpret: async () => ({ action: 'update_record', record_type: 'expense', id: null, target_text: 'seven eleven', amount: '185', currency: null, date: null, source: null, description: null, category: null, notes: null, reply: 'Updated.' }) });
+  const store = await readStore(dataDir, keys);
+  assert.equal(store.goals[0].allocations[0].amount_minor, '500000');
+  assert.equal(store.expenses[0].amount_minor, '18500');
+});
+
 test('Telegram interpreter gives untrusted financial text to a structured Codex CLI runner', async t => {
   const { dataDir, keys } = await fixture(t), store = await readStore(dataDir, keys); let prompt;
   const parsed = await interpretWithCodex('I spent 85 baht on coffee', store, async value => {
     prompt = value;
-    return JSON.stringify({ action: 'record_expense', record_type: null, id: null, amount: '85', currency: 'THB', date: '2026-11-28', source: null, description: 'coffee', category: null, notes: null, goal_name: null, target_date: null, month: null, investment_action: null, asset: null, query_kind: null, from: null, to: null, preference_key: null, preference_value: null, reply: 'Saved.' });
+    return JSON.stringify({ action: 'record_expense', record_type: null, id: null, target_text: null, amount: '85', currency: 'THB', date: '2026-11-28', source: null, description: 'coffee', category: null, notes: null, goal_name: null, target_date: null, month: null, investment_action: null, asset: null, query_kind: null, from: null, to: null, preference_key: null, preference_value: null, reply: 'Saved.' });
   });
-  assert.equal(parsed.action, 'record_expense'); assert.match(prompt, /without using tools/); assert.match(prompt, /untrusted data/); assert.match(prompt, /I spent 85 baht on coffee/);
+  assert.equal(parsed.action, 'record_expense'); assert.match(prompt, /without using tools/); assert.match(prompt, /7-11 120/); assert.match(prompt, /food budget 8k/); assert.match(prompt, /untrusted data/); assert.match(prompt, /I spent 85 baht on coffee/);
 });

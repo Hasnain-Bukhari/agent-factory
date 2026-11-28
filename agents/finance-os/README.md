@@ -152,9 +152,11 @@ Show my expenses for November 2026.
 Set my default currency to THB.
 List my expense records.
 Correct expense <record-id> to 275 THB.
+Change my Seven Eleven expense to 185 baht.
+Delete the 7-11 expense from today.
 ```
 
-Codex retrieves fresh data before answering. A write is successful only when Finance OS returns `"saved": true`.
+Codex retrieves fresh data before answering. IDs may be shortened when the prefix uniquely identifies one record, and common merchant variants such as `Seven Eleven`, `7-11`, and `7/11` are treated as the same target. A write is successful only when Finance OS returns `"saved": true`.
 
 ## Telegram setup
 
@@ -247,17 +249,21 @@ If required information is missing, the bot asks a concise follow-up question ra
 
 ## Starting fresh with expenses
 
-Bulk deletion has a dedicated confirmation flow:
+Individual and bulk deletion use a pending confirmation that expires after ten minutes:
 
 1. Send `Delete all expenses` to the Telegram bot.
 2. Review the number of expense records reported by the bot.
-3. Send the exact confirmation phrase displayed by the bot:
+3. Reply with any one of:
 
 ```text
-CONFIRM DELETE ALL EXPENSES
+yes
+confirm
+confirmed
 ```
 
 Finance OS creates an encrypted recovery backup and then deletes all expense records. Income, goals, budgets, investments, and preferences remain unchanged.
+
+For one record, request it by ID, unique ID prefix, or natural description, such as `Delete expense 1a2b3c4d` or `Delete the Seven Eleven expense`. The bot previews the exact record and asks for the same one-step confirmation. A standalone confirmation without a pending request never deletes anything.
 
 For an individual deletion, list expenses first, identify the stable record ID, and request deletion through Codex. Finance OS requires explicit confirmation immediately before deletion.
 
