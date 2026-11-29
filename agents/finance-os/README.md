@@ -89,13 +89,14 @@ Show my investment summary.
 - Save verification before reporting success.
 - Encrypted backup and restore support.
 - Telegram access restricted to one numeric Telegram user ID.
-- Duplicate Telegram update protection.
+- WhatsApp Personal Agent access restricted by WhatsApp to the agent creator.
+- Per-channel duplicate protection and isolated destructive confirmations.
 - No public webhook or inbound server port.
 
 ## How it works
 
 ```text
-Codex desktop or Telegram message
+Codex desktop, Telegram, or WhatsApp message
                 │
                 ▼
       Codex interprets the request
@@ -107,9 +108,11 @@ Codex desktop or Telegram message
  Encrypted local store with verified writes
 ```
 
-For Telegram, natural-language interpretation runs through `codex exec` using the existing ChatGPT/Codex login. No OpenAI API key is required. Each interpretation run is ephemeral, read-only, and constrained by `telegram-output.schema.json`.
+For Telegram and WhatsApp, natural-language interpretation runs through `codex exec` using the existing ChatGPT/Codex login. No OpenAI API key is required. Each interpretation run is ephemeral, read-only, and constrained by `chat-output.schema.json`.
 
-Telegram summaries are rendered as compact, human-readable reports instead of JSON. Expense summaries include totals, transaction count, daily average, category bars, a daily trend sparkline, and the largest transactions. Requests such as `November expenses`, `expenses for the last 3 days`, and `summary of last month` are supported. Charts are rendered as text inside Telegram so financial data is not sent to an external charting service.
+Telegram and WhatsApp summaries are rendered as compact, human-readable reports instead of JSON. Expense summaries include totals, transaction count, daily average, category bars, a daily trend sparkline, and the largest transactions. Requests such as `November expenses`, `expenses for the last 3 days`, and `summary of last month` are supported. Charts are rendered as message text so financial data is not sent to an external charting service.
+
+Both messaging channels use the same encrypted Finance OS store, but each incoming message is answered only on its originating channel. Message identities and pending destructive confirmations are namespaced by channel and sender, so a Telegram confirmation cannot authorize a WhatsApp request or the reverse.
 
 Expense descriptions matching `Seven Eleven`, `7 Eleven`, `7-11`, or `7/11` are normalized to `7-Eleven`, categorized as `food_and_drinks`, and given the subcategory `convenience_store`.
 
@@ -121,8 +124,9 @@ All category inputs are normalized before saving. Capitalization, punctuation, s
 - Node.js 22 or later
 - ChatGPT desktop with Codex, or a compatible Codex CLI installation
 - An active ChatGPT/Codex login
-- Internet access for Codex and Telegram
+- Internet access for Codex and any enabled messaging channel
 - A Telegram account and bot only when using the optional Telegram interface
+- A WhatsApp account with Personal Agents enabled and an Agent API key only when using the optional WhatsApp interface
 
 Finance OS has no npm package dependencies.
 
@@ -238,6 +242,52 @@ The phone and Mac do not need to be on the same Wi-Fi network. Telegram relays m
 
 The bot does not currently start automatically after a reboot.
 
+## WhatsApp Personal Agent setup
+
+This integration uses WhatsApp's official Personal Agent Platform. It does not use WhatsApp Web automation, a business account, a public webhook, or a browser dependency.
+
+### 1. Create the personal agent
+
+In WhatsApp:
+
+1. Open **Settings → Agents**.
+2. Create an agent and open its dedicated chat.
+3. Open the agent's chat information and copy its API key.
+
+The key controls the agent. Never paste it into a chat, screenshot it, or save it in the repository.
+
+### 2. Save the API key
+
+Run:
+
+```sh
+npm run whatsapp:setup
+```
+
+Enter the WhatsApp Agent API key twice when macOS Keychain prompts for password data. To replace it later:
+
+```sh
+npm run whatsapp:setup -- --replace-key
+```
+
+### 3. Run WhatsApp alone or both channels
+
+```sh
+npm run whatsapp:start
+npm run whatsapp:stop
+```
+
+After both Telegram and WhatsApp have been configured, run them together with:
+
+```sh
+npm run channels:start
+npm run channels:stop
+```
+
+Telegram and WhatsApp run as independent long-polling processes. A request received from WhatsApp is replied to only in its WhatsApp agent chat; a Telegram request is replied to only by the Telegram bot. Both read and write the same encrypted records safely under the store's write lock.
+
+WhatsApp agent chats can access only content explicitly sent inside the dedicated agent chat; they cannot read ordinary WhatsApp chats, groups, or contacts. WhatsApp does not consider third-party agent chats end-to-end encrypted because Meta routes them to the connected agent. Ordinary personal chats remain separate.
+
 ## Telegram examples
 
 ```text
@@ -342,14 +392,17 @@ Backups remain encrypted and require the same Keychain encryption key. Keep a se
 - Data file: `~/Library/Application Support/Finance OS/finance.encrypted.json`
 - Telegram log: `~/Library/Application Support/Finance OS/telegram.log`
 - Telegram process ID: `~/Library/Application Support/Finance OS/telegram.pid`
+- WhatsApp log: `~/Library/Application Support/Finance OS/whatsapp.log`
+- WhatsApp process ID: `~/Library/Application Support/Finance OS/whatsapp.pid`
+- WhatsApp delivery cursor: `~/Library/Application Support/Finance OS/whatsapp-state.json`
 - Automatic deletion backups: `~/Library/Application Support/Finance OS/backups/`
 - Encryption: AES-256-GCM with authenticated metadata
 - Key storage: macOS Keychain service `finance-os`
-- Telegram transport: outbound long polling
+- Telegram and WhatsApp transports: independent outbound long polling
 
-Finance OS never needs a public inbound port. Messages and imported text are treated as untrusted input. Only the configured numeric Telegram user ID is accepted.
+Finance OS never needs a public inbound port. Messages and imported text are treated as untrusted input. Only the configured numeric Telegram user ID is accepted on Telegram; WhatsApp's Personal Agent Platform currently delivers only the agent creator's dedicated chat.
 
-Do not commit the runtime directory, encrypted backups, Telegram tokens, Codex login state, or decrypted financial exports.
+Do not commit the runtime directory, encrypted backups, Telegram tokens, WhatsApp API keys, Codex login state, or decrypted financial exports.
 
 ## Troubleshooting
 

@@ -33,7 +33,7 @@ export function emptyStore() {
   return {
     version: 1,
     preferences: { currency: 'THB', timezone: 'Asia/Bangkok', category_rules: {} },
-    incomes: [], expenses: [], goals: [], budgets: [], investments: [], processed_messages: [], pending_action: null
+    incomes: [], expenses: [], goals: [], budgets: [], investments: [], processed_messages: [], pending_actions: {}
   };
 }
 
@@ -95,7 +95,9 @@ export async function initialize(dir, keys) {
 
 export async function readStore(dir, keys) {
   const envelope = JSON.parse(await readFile(path.join(dir, FILE), 'utf8'));
-  return decryptStore(envelope, keys.get());
+  const store = decryptStore(envelope, keys.get());
+  if (!store.pending_actions || typeof store.pending_actions !== 'object' || Array.isArray(store.pending_actions)) store.pending_actions = {};
+  return store;
 }
 
 export async function updateStore(dir, keys, mutate) {

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { applyCommand, normalizeCategory, summarize } from '../src/finance.mjs';
 import { createBackup, initialize, MemoryKeyProvider, readStore, restoreBackup, updateStore } from '../src/storage.mjs';
 import { GENERIC_ERROR_REPLY, handleTelegramUpdate, handleTelegramUpdateSafely, interpretWithCodex } from '../src/telegram.mjs';
+import { getWhatsAppUpdates, handleWhatsAppMessage, processWhatsAppUpdate, sendWhatsAppText } from '../src/whatsapp.mjs';
 
 async function fixture(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'finance-os-')); t.after(() => rm(root, { recursive: true, force: true }));
@@ -213,4 +214,83 @@ test('Telegram interpreter gives untrusted financial text to a structured Codex 
     return JSON.stringify({ action: 'record_expense', record_type: null, id: null, target_text: null, amount: '85', currency: 'THB', date: '2026-11-28', source: null, description: 'coffee', category: null, notes: null, goal_name: null, target_date: null, month: null, investment_action: null, asset: null, query_kind: null, from: null, to: null, preference_key: null, preference_value: null, reply: 'Saved.' });
   });
   assert.equal(parsed.action, 'record_expense'); assert.match(prompt, /without using tools/); assert.match(prompt, /7-11 120/); assert.match(prompt, /food budget 8k/); assert.match(prompt, /November expenses/); assert.match(prompt, /untrusted data/); assert.match(prompt, /I spent 85 baht on coffee/);
+});
+
+test('WhatsApp Agent API preserves its cursor and addresses only the incoming creator', async () => {
+  const requests = [];
+  const fetchUpdates = async (url, options) => {
+    requests.push({ url: String(url), options });
+    return new Response('{"next_offset":9223372036854775807,"entry":[{"changes":[{"value":{"messages":[{"id":"wamid.1","from":"user:owner","type":"text","text":{"body":"coffee 85"}}]}}]}]}', { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  const update = await getWhatsAppUpdates('secret-for-test', { offset: '9223372036854775806', timeout: 0, fetchImpl: fetchUpdates });
+  assert.equal(update.nextOffset, '9223372036854775807');
+  assert.deepEqual(update.messages[0], { id: 'wamid.1', from: 'user:owner', type: 'text', text: 'coffee 85' });
+  assert.match(requests[0].url, /offset=9223372036854775806/);
+  assert.equal(requests[0].options.headers.authorization, 'Bearer secret-for-test');
+
+  let sent;
+  await sendWhatsAppText('secret-for-test', { to: 'user:owner', text: 'Saved.', replyTo: 'wamid.1', fetchImpl: async (url, options) => {
+    sent = { url, options, body: JSON.parse(options.body) };
+    return new Response('{"messages":[{"id":"wamid.reply"}]}', { status: 200 });
+  } });
+  assert.equal(sent.body.to, 'user:owner');
+  assert.equal(sent.body.context.message_id, 'wamid.1');
+  assert.equal(sent.body.text.body, 'Saved.');
+});
+
+test('Telegram and WhatsApp share finance data but replies remain on the incoming channel', async t => {
+  const { dataDir, keys } = await fixture(t), deliveries = [];
+  const update = { messages: [{ id: 'wamid.expense', from: 'user:owner', type: 'text', text: 'coffee 85' }], nextOffset: '2' };
+  await processWhatsAppUpdate(update, {
+    dataDir, keys,
+    interpret: async () => ({ action: 'record_expense', amount: '85', currency: 'THB', date: '2026-11-29', description: 'coffee', category: null, subcategory: null, notes: '', reply: 'Saved coffee.' }),
+    sendReply: async delivery => deliveries.push(delivery)
+  });
+  assert.equal(deliveries.length, 1);
+  assert.equal(deliveries[0].to, 'user:owner');
+  assert.equal(deliveries[0].replyTo, 'wamid.expense');
+
+  const telegram = await handleTelegramUpdate({ update_id: 500, message: { text: 'November expenses', from: { id: 42 }, chat: { id: 42, type: 'private' } } }, {
+    authorizedUserId: 42, dataDir, keys,
+    interpret: async () => ({ action: 'summary', query_kind: 'expenses', month: '2026-11', from: null, to: null })
+  });
+  assert.match(telegram.reply, /Total: 85 THB/);
+  assert.equal(deliveries.length, 1);
+});
+
+test('destructive confirmations are isolated by channel and sender', async t => {
+  const { dataDir, keys } = await fixture(t);
+  await save(dataDir, keys, { type: 'record_expense', data: { amount: '85', date: '2026-11-29', description: 'Coffee' } });
+  await handleTelegramUpdate({ update_id: 600, message: { text: 'delete coffee', from: { id: 42 }, chat: { id: 42, type: 'private' } } }, {
+    authorizedUserId: 42, dataDir, keys,
+    interpret: async () => ({ action: 'delete_record', record_type: 'expense', id: null, target_text: 'coffee' })
+  });
+
+  const wrongChannel = await handleWhatsAppMessage({ id: 'wamid.confirm', from: 'user:owner', type: 'text', text: 'yes' }, {
+    dataDir, keys, interpret: async () => { throw new Error('confirmation must not be interpreted'); }
+  });
+  assert.match(wrongChannel.reply, /no pending action/i);
+  assert.equal((await readStore(dataDir, keys)).expenses.length, 1);
+
+  const rightChannel = await handleTelegramUpdate({ update_id: 601, message: { text: 'yes', from: { id: 42 }, chat: { id: 42, type: 'private' } } }, {
+    authorizedUserId: 42, dataDir, keys, interpret: async () => { throw new Error('confirmation must bypass interpretation'); }
+  });
+  assert.match(rightChannel.reply, /Deleted .*Coffee/);
+  assert.equal((await readStore(dataDir, keys)).expenses.length, 0);
+});
+
+test('replayed WhatsApp writes return the original reply without writing twice', async t => {
+  const { dataDir, keys } = await fixture(t), deliveries = []; let interpretations = 0;
+  const update = { messages: [{ id: 'wamid.replay', from: 'user:owner', type: 'text', text: 'lunch 120' }], nextOffset: '3' };
+  const options = {
+    dataDir, keys,
+    interpret: async () => { interpretations += 1; return { action: 'record_expense', amount: '120', currency: 'THB', date: '2026-11-29', description: 'Lunch', category: null, subcategory: null, notes: '', reply: 'Saved lunch.' }; },
+    sendReply: async delivery => deliveries.push(delivery)
+  };
+  await processWhatsAppUpdate(update, options);
+  await processWhatsAppUpdate(update, options);
+  assert.equal(interpretations, 1);
+  assert.equal((await readStore(dataDir, keys)).expenses.length, 1);
+  assert.equal(deliveries.length, 2);
+  assert.equal(deliveries[0].text, deliveries[1].text);
 });
