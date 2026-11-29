@@ -1,0 +1,24 @@
+{
+  "name": "knowledge-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "init": "node knowledge.mjs init",
+    "chat": "node knowledge.mjs chat",
+    "telegram": "node src/telegram.mjs run",
+    "telegram:setup": "node src/telegram.mjs setup",
+    "telegram:start": "node src/telegram.mjs start",
+    "telegram:stop": "node src/telegram.mjs stop",
+    "whatsapp": "node src/whatsapp.mjs run",
+    "whatsapp:setup": "node src/whatsapp.mjs setup",
+    "whatsapp:start": "node src/whatsapp.mjs start",
+    "whatsapp:stop": "node src/whatsapp.mjs stop",
+    "channels:start": "npm run telegram:start && npm run whatsapp:start",
+    "channels:stop": "npm run telegram:stop && npm run whatsapp:stop",
+    "test": "node --test test/smoke.test.mjs"
+  }
+}

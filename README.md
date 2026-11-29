@@ -2,7 +2,7 @@
 
 Agent Factory is a repository for small, independent personal agents. Each agent is treated as its own product: it owns its instructions, implementation, configuration, tests, integrations, and private data boundary.
 
-The repository currently contains **Finance OS**, an encrypted personal-finance agent that can be used from Codex on a Mac or through a private Telegram bot.
+The repository currently contains **Finance OS** and **Knowledge Agent**. Both run locally on a Mac, use the existing ChatGPT/Codex login without an OpenAI API key, and support Codex, private Telegram, WhatsApp Personal Agent, or both messaging channels together.
 
 ## Project principles
 
@@ -21,15 +21,26 @@ agent-factory/
 ├── AGENTS.md                 # Repository-wide engineering and safety rules
 ├── README.md                 # This project guide
 └── agents/
-    └── finance-os/
-        ├── AGENTS.md         # Finance OS-specific implementation rules
-        ├── SKILL.md          # Instructions Codex uses to operate Finance OS
+    ├── finance-os/
+    │   ├── AGENTS.md         # Finance OS-specific implementation rules
+    │   ├── SKILL.md          # Instructions Codex uses to operate Finance OS
+    │   ├── README.md         # Complete user and operator guide
+    │   ├── config.json       # Non-secret defaults
+    │   ├── finance.mjs       # Command-line entry point
+    │   ├── package.json
+    │   ├── src/              # Finance, storage, and channel implementation
+    │   ├── test/             # Synthetic automated tests
+    │   └── memory/           # Private namespace; runtime contents are ignored
+    └── knowledge-agent/
+        ├── AGENT.md          # Knowledge Agent operating policy
+        ├── AGENTS.md         # Agent-specific engineering rules
+        ├── ROADMAP.md        # Living implementation record
         ├── README.md         # Complete user and operator guide
-        ├── config.json       # Non-secret defaults
-        ├── finance.mjs       # Command-line entry point
+        ├── knowledge.mjs     # Command-line entry point
         ├── package.json
-        ├── src/              # Finance, storage, and Telegram implementation
-        ├── test/             # Synthetic automated tests
+        ├── skills/           # Selectively loaded learning skills
+        ├── src/              # Learning, persistence, automation, and channels
+        ├── test/smoke.test.mjs
         └── memory/           # Private namespace; runtime contents are ignored
 ```
 
@@ -45,19 +56,28 @@ agent-factory/
 - Monthly budgets
 - Investment activity and valuations
 
-It also supports summaries, corrections, preferences, encrypted backups, and an optional Telegram interface. Financial records are encrypted locally with AES-256-GCM, while the encryption key and Telegram credentials are held in macOS Keychain.
+It also supports summaries, corrections, preferences, encrypted backups, and optional Telegram and WhatsApp interfaces. Financial records are encrypted locally with AES-256-GCM, while encryption and channel credentials are held in macOS Keychain.
 
-See the [Finance OS guide](agents/finance-os/README.md) for installation, Telegram setup, example requests, backups, deletion, troubleshooting, and limitations.
+See the [Finance OS guide](agents/finance-os/README.md) for installation, channel setup, example requests, backups, deletion, troubleshooting, and limitations.
+
+### Knowledge Agent
+
+[Knowledge Agent](agents/knowledge-agent/) creates subject-independent learning programs, researches and reviews sources, provides grounded tutoring, tracks progress and open questions, writes permanent Markdown notes, retrieves relevant prior learning, and schedules daily agendas.
+
+It stores operational state as JSON/JSONL and permanent notes as Markdown. Telegram and WhatsApp share the learner state while keeping transport cursors and replies isolated.
+
+See the [Knowledge Agent guide](agents/knowledge-agent/README.md) for setup, learning commands, channel configuration, scheduling, storage, testing, and limitations.
 
 ## Quick start
 
-Requirements for the current agent:
+Requirements:
 
 - macOS
 - Node.js 22 or later
 - Codex or the ChatGPT desktop app with Codex enabled
 - A ChatGPT/Codex login
-- Telegram only if the optional bot interface is wanted
+- Telegram only when a Telegram interface is wanted
+- WhatsApp Personal Agents and an Agent API key only when a WhatsApp interface is wanted
 
 Initialize and test Finance OS:
 
@@ -67,21 +87,40 @@ node finance.mjs init
 npm test
 ```
 
+Initialize and test Knowledge Agent:
+
+```sh
+cd agents/knowledge-agent
+npm run init
+npm test
+```
+
 Open the repository in Codex and ask naturally, for example:
 
 ```text
 Record an expense of 85 THB for coffee today.
 Show my expenses this month by category.
 Create an emergency-fund goal of 300,000 THB.
+Create a 30-day learning program for distributed systems.
+Research reliable material for my selected learning program.
 ```
 
-For Telegram usage, follow the [Telegram setup section](agents/finance-os/README.md#telegram-setup).
+Each agent supports Telegram only, WhatsApp only, or both channels:
+
+| Mode | Start command after setup |
+|---|---|
+| Telegram only | `npm run telegram:start` |
+| WhatsApp only | `npm run whatsapp:start` |
+| Telegram and WhatsApp | `npm run channels:start` |
+
+When both agents run simultaneously, each agent must have its own Telegram bot token and its own WhatsApp Personal Agent API key. Reusing one credential across two polling agents can cause conflicts. The same human may own every connection because credentials are isolated under separate `finance-os` and `knowledge-agent` Keychain services.
 
 ## Security and private data
 
 Never commit any of the following:
 
 - Telegram bot tokens
+- WhatsApp Agent API keys
 - OpenAI credentials or login files
 - Encryption keys or recovery codes
 - Decrypted exports or plaintext financial records
@@ -93,7 +132,9 @@ The checked-in configuration contains only non-secret defaults. Finance OS runti
 ~/Library/Application Support/Finance OS
 ```
 
-The source can be kept in a private GitHub repository, but GitHub is not the runtime database and GitHub Actions is not a permanent host for the Telegram bot.
+Knowledge Agent runtime data stays in its ignored standalone namespace at `agents/knowledge-agent/memory/` by default.
+
+The source can be kept in a private GitHub repository, but GitHub is not the runtime database and GitHub Actions is not a permanent messaging host.
 
 ## Developing an existing agent
 
@@ -109,6 +150,13 @@ For Finance OS:
 
 ```sh
 cd agents/finance-os
+npm test
+```
+
+For Knowledge Agent:
+
+```sh
+cd agents/knowledge-agent
 npm test
 ```
 

@@ -1,6 +1,6 @@
 # Finance OS
 
-Finance OS is a private, single-user personal-finance agent. It understands natural-language requests through Codex, stores records in one encrypted local data file, and can optionally receive requests through a Telegram bot.
+Finance OS is a private, single-user personal-finance agent. It understands natural-language requests through Codex, stores records in one encrypted local data file, and can optionally receive requests through a Telegram bot, WhatsApp Personal Agent, or both channels together.
 
 It is intentionally focused on everyday personal finance rather than bookkeeping, tax accounting, or bank automation.
 
@@ -84,7 +84,7 @@ Show my investment summary.
 ### Privacy and reliability
 
 - AES-256-GCM authenticated encryption for the complete local store.
-- Encryption keys and Telegram credentials stored in macOS Keychain.
+- Encryption keys, Telegram credentials, and the WhatsApp Agent API key stored in macOS Keychain.
 - Atomic writes and a write lock to prevent partial or overlapping updates.
 - Save verification before reporting success.
 - Encrypted backup and restore support.
@@ -286,6 +286,8 @@ npm run channels:stop
 
 Telegram and WhatsApp run as independent long-polling processes. A request received from WhatsApp is replied to only in its WhatsApp agent chat; a Telegram request is replied to only by the Telegram bot. Both read and write the same encrypted records safely under the store's write lock.
 
+When Finance OS runs alongside another repository agent, give each agent its own Telegram bot token and its own WhatsApp Personal Agent API key. Reusing one credential between two polling agents can cause conflicts. Finance OS credentials are isolated under the `finance-os` macOS Keychain service.
+
 WhatsApp agent chats can access only content explicitly sent inside the dedicated agent chat; they cannot read ordinary WhatsApp chats, groups, or contacts. WhatsApp does not consider third-party agent chats end-to-end encrypted because Meta routes them to the connected agent. Ordinary personal chats remain separate.
 
 ## Telegram examples
@@ -365,7 +367,7 @@ Income and expense summaries can be filtered with `--from YYYY-MM-DD`, `--to YYY
 node finance.mjs apply --input /path/to/command.json
 ```
 
-The supported command shapes are documented in `SKILL.md`. Normal users should prefer natural-language requests through Codex or Telegram.
+The supported command shapes are documented in `SKILL.md`. Normal users should prefer natural-language requests through Codex, Telegram, or WhatsApp.
 
 ## Backups and recovery
 
