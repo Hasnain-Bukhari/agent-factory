@@ -1,3 +1,8 @@
+---
+name: deep-research
+description: Discover and compare evidence for a selected learning program when the learner asks for sources, research, or cross-checking.
+---
+
 # Deep Research
 
 Use this skill only to find and compare evidence for a selected learning program.

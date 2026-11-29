@@ -1,3 +1,8 @@
+---
+name: learning-management
+description: Select, prioritize, pause, resume, complete, archive, or plan agendas across the learner's programs.
+---
+
 # Learning Management
 
 Use this skill only to select, prioritize, pause, resume, complete, archive, or plan an agenda across learning programs.

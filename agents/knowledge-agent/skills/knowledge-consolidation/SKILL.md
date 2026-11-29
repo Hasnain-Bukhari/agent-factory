@@ -1,3 +1,8 @@
+---
+name: knowledge-consolidation
+description: Consolidate one program day or complete a learning program when the learner explicitly requests durable notes or completion.
+---
+
 # Knowledge Consolidation
 
 Use this skill only when the learner explicitly asks to consolidate a program day or complete a program.

@@ -1,5 +1,6 @@
 # Knowledge Agent instructions
 
+- Follow the repository `AGENT_STANDARD.md`; keep `AGENT.md`, local skills, the user guide, runtime behavior, and synthetic tests aligned with it.
 - Keep this agent standalone. Do not import from or write to another agent directory.
 - Implement only the current unfinished milestone in `ROADMAP.md`.
 - Use native Node.js, JSON, JSONL, and Markdown unless the owner approves a new dependency or storage design.

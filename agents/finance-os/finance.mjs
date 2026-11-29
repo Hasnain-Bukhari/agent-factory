@@ -2,7 +2,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
-import { applyCommand, listRecords, summarize } from './src/finance.mjs';
+import { applyCommand, listRecords, processDueAutomations, summarize } from './src/finance.mjs';
 import { createBackup, initialize, MacKeychainProvider, readStore, restoreBackup, updateStore } from './src/storage.mjs';
 
 const dataDir = path.resolve(process.env.FINANCE_OS_DATA_DIR || path.join(os.homedir(), 'Library', 'Application Support', 'Finance OS'));
@@ -29,12 +29,17 @@ async function main() {
   }
   if (command === 'summary') return output(summarize(await readStore(dataDir, keys), arg('--kind') || 'overview', { from: arg('--from'), to: arg('--to'), month: arg('--month') }));
   if (command === 'list') return output(listRecords(await readStore(dataDir, keys), arg('--type')));
+  if (command === 'run-due') {
+    const store = await readStore(dataDir, keys), today = arg('--date') || new Intl.DateTimeFormat('en-CA', { timeZone: store.preferences.timezone }).format(new Date());
+    const saved = await updateStore(dataDir, keys, next => processDueAutomations(next, today));
+    return output({ saved: true, ...saved.result });
+  }
   if (command === 'backup') return output({ saved: true, file: await createBackup(dataDir, path.resolve(arg('--destination')), keys) });
   if (command === 'restore') {
     if (arg('--confirm') !== 'RESTORE-FINANCE-OS') throw new Error('Restore requires --confirm RESTORE-FINANCE-OS.');
     const store = await restoreBackup(dataDir, path.resolve(arg('--file')), keys); return output({ restored: true, store_version: store.version });
   }
-  output({ commands: ['init', 'apply [--input file; otherwise JSON from stdin]', 'summary --kind overview|income|expenses|goals|budgets|investments|preferences', 'list --type income|expense|goal|budget|investment', 'backup --destination DIR', 'restore --file FILE --confirm RESTORE-FINANCE-OS'] });
+  output({ commands: ['init', 'apply [--input file; otherwise JSON from stdin]', 'run-due [--date YYYY-MM-DD]', 'summary --kind overview|income|expenses|goals|budgets|investments|schedules|insights|preferences', 'list --type income|expense|goal|budget|investment|schedule', 'backup --destination DIR', 'restore --file FILE --confirm RESTORE-FINANCE-OS'] });
 }
 
 main().catch(error => { process.stderr.write(`${JSON.stringify({ saved: false, error: error.message })}\n`); process.exitCode = 1; });

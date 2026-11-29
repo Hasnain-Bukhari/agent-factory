@@ -4,8 +4,11 @@ Knowledge Agent is a local, single-user learning companion. It creates personali
 
 It is standalone from Finance OS. The agents do not share runtime code, credentials, storage, or memory.
 
+Its `AGENT.md` policy and selectively loaded local skills follow the repository `AGENT_STANDARD.md`.
+
 ## Features
 
+- Owner-configurable conversational agent name, stored independently from the learner's name.
 - Subject-independent programs with goals, priorities, roadmaps, milestones, and daily tasks
 - Multiple active programs with isolated context and combined agenda planning
 - Quick, standard, and deep research with retrieval and safety validation
@@ -32,7 +35,7 @@ Codex, Telegram, or WhatsApp request
      JSON/JSONL state + Markdown notes
 ```
 
-The model adapter uses `codex exec` through the existing ChatGPT/Codex login. It does not use an OpenAI API key. Model runs are ephemeral and read-only; the runtime owns validation and persistence.
+The agent-local model provider uses `codex exec` through the existing ChatGPT/Codex login. It does not use an OpenAI API key. Model runs are ephemeral and read-only; the runtime owns validation and persistence. An SDK provider may be added behind the same validated provider interface without changing learning persistence or channel behavior.
 
 Telegram and WhatsApp use the same learner and program state. Incoming messages are answered only on their originating channel, and each transport keeps separate cursors and replay protection.
 
@@ -61,6 +64,16 @@ npm test
 Runtime state is stored under `agents/knowledge-agent/memory/` by default and is ignored by Git. `KNOWLEDGE_AGENT_MEMORY_DIR` may be used for an intentionally separate local profile or tests.
 
 ## Using Knowledge Agent
+
+The owner can manage the agent's conversational name naturally:
+
+```text
+Set your name to Study Guide.
+What is your name?
+Reset your name to the default.
+```
+
+The learner's `name` and the assistant's `agent_name` are separate profile fields. Renaming the assistant does not rename Telegram or WhatsApp accounts, credentials, files, or memory namespaces.
 
 Open the repository in Codex and ask naturally, or use the CLI:
 

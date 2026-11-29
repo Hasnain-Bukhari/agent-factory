@@ -107,9 +107,18 @@ test('core persistence, recovery, selective skills, and structured Codex executi
   const provider = model(calls);
   const first = await createKnowledgeAgent(options(memoryDir, provider));
   await first.setProfile({ name: 'Synthetic Learner', timezone: 'UTC' });
+  assert.equal(await first.reply('Set your name to Study Guide'), 'My name is now Study Guide.');
+  assert.match(await first.reply('What is your name?'), /Study Guide/);
+  assert.equal((await first.getProfile()).name, 'Synthetic Learner');
+  assert.equal((await first.getProfile()).agent_name, 'Study Guide');
   assert.equal(await first.reply('First question'), 'Synthetic response');
+  assert.match(calls.generations.at(-1).system, /Answer general questions about learning/);
+  assert.match(calls.generations.at(-1).system, /general question does not change state/);
   const restarted = await createKnowledgeAgent(options(memoryDir, provider));
   assert.equal((await restarted.getProfile()).name, 'Synthetic Learner');
+  assert.match(await restarted.reply('Who are you?'), /Study Guide/);
+  assert.equal(await restarted.reply('Reset your name to the default'), 'My name is now Knowledge Agent.');
+  assert.equal((await restarted.getProfile()).agent_name, 'Knowledge Agent');
   await restarted.reply('Follow-up');
   assert.deepEqual(calls.generations.at(-1).messages.map(item => item.content), ['First question', 'Synthetic response', 'Follow-up']);
 

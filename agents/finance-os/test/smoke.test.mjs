@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { applyCommand, normalizeCategory, summarize } from '../src/finance.mjs';
+import { applyCommand, financialInsights, normalizeCategory, processDueAutomations, summarize } from '../src/finance.mjs';
 import { createBackup, initialize, MemoryKeyProvider, readStore, restoreBackup, updateStore } from '../src/storage.mjs';
 import { GENERIC_ERROR_REPLY, handleTelegramUpdate, handleTelegramUpdateSafely, interpretWithCodex } from '../src/telegram.mjs';
 import { getWhatsAppUpdates, handleWhatsAppMessage, processWhatsAppUpdate, sendWhatsAppText } from '../src/whatsapp.mjs';
@@ -33,6 +33,99 @@ test('five capabilities persist, calculate correctly, and support correction', a
   assert.equal(summarize(restarted, 'budgets', { month: '2026-11' }).budgets[0].remaining, '1905.00');
   assert.equal(summarize(restarted, 'investments').assets[0].profit_loss, '1500.00');
   assert.equal(income.result.saved, true);
+});
+
+test('fixed schedules post once, notify selected channels, and cancellation stops future records', async t => {
+  const { dataDir, keys } = await fixture(t);
+  const today = new Date().toISOString().slice(0, 10), day = Number(today.slice(8, 10));
+  const created = await save(dataDir, keys, { type: 'create_schedule', data: { record_type: 'income', name: 'Monthly salary', source: 'Salary', amount: '100', currency: 'THB', frequency: 'monthly', day, start_date: today, notification_channels: ['telegram', 'whatsapp'] } });
+  const schedule = created.result.result;
+  await updateStore(dataDir, keys, store => processDueAutomations(store, today));
+  await updateStore(dataDir, keys, store => processDueAutomations(store, today));
+  let store = await readStore(dataDir, keys);
+  assert.equal(store.incomes.length, 1);
+  assert.equal(store.incomes[0].schedule_id, schedule.id);
+  assert.deepEqual(store.notification_outbox.map(item => item.channel).sort(), ['telegram', 'whatsapp']);
+
+  await save(dataDir, keys, { type: 'update_schedule', data: { id: schedule.id, changes: { status: 'cancelled' } } });
+  const next = new Date(`${today}T00:00:00Z`); next.setUTCMonth(next.getUTCMonth() + 1);
+  await updateStore(dataDir, keys, current => processDueAutomations(current, next.toISOString().slice(0, 10)));
+  store = await readStore(dataDir, keys);
+  assert.equal(store.incomes.length, 1);
+  assert.equal(store.schedules[0].status, 'cancelled');
+});
+
+test('variable bills wait for an amount and recurring investments remain investments', async t => {
+  const { dataDir, keys } = await fixture(t);
+  const today = new Date().toISOString().slice(0, 10), day = Number(today.slice(8, 10));
+  const bill = (await save(dataDir, keys, { type: 'create_schedule', data: { record_type: 'expense', name: 'Electricity', description: 'Electricity bill', amount_mode: 'variable', frequency: 'monthly', day, start_date: today, notification_channels: ['telegram'] } })).result.result;
+  await save(dataDir, keys, { type: 'create_schedule', data: { record_type: 'investment', name: 'Mutual fund', asset: 'Mutual Fund A', investment_action: 'contribution', amount: '5000', frequency: 'monthly', day, start_date: today, notification_channels: ['whatsapp'] } });
+  await updateStore(dataDir, keys, store => processDueAutomations(store, today));
+  let store = await readStore(dataDir, keys);
+  assert.equal(store.expenses.length, 0);
+  assert.equal(store.investments.length, 1);
+  assert.equal(store.schedule_occurrences.find(item => item.schedule_id === bill.id).status, 'awaiting_amount');
+  await save(dataDir, keys, { type: 'record_schedule_occurrence', data: { schedule_id: bill.id, amount: '1234', date: today } });
+  store = await readStore(dataDir, keys);
+  assert.equal(store.expenses[0].amount_minor, '123400');
+  assert.equal(store.schedule_occurrences.find(item => item.schedule_id === bill.id).status, 'posted');
+});
+
+test('monthly budgets roll forward once and keep category-specific values editable', async t => {
+  const { dataDir, keys } = await fixture(t);
+  const current = new Date().toISOString().slice(0, 7), previousDate = new Date(`${current}-01T00:00:00Z`);
+  previousDate.setUTCMonth(previousDate.getUTCMonth() - 1);
+  const previous = previousDate.toISOString().slice(0, 7);
+  await save(dataDir, keys, { type: 'create_budget', data: { amount: '8000', month: previous, category: 'food' } });
+  await save(dataDir, keys, { type: 'create_budget', data: { amount: '4000', month: previous, category: 'transport' } });
+  await updateStore(dataDir, keys, store => processDueAutomations(store, `${current}-01`));
+  await updateStore(dataDir, keys, store => processDueAutomations(store, `${current}-15`));
+  await save(dataDir, keys, { type: 'create_budget', data: { amount: '9000', month: current, category: 'food' } });
+  const store = await readStore(dataDir, keys), budgets = store.budgets.filter(item => item.month === current);
+  assert.equal(budgets.length, 2);
+  assert.equal(budgets.find(item => item.category === 'food_and_drinks').limit_minor, '900000');
+  assert.equal(budgets.find(item => item.category === 'transport').limit_minor, '400000');
+  assert.equal(store.budget_rollovers.filter(item => item.month === current).length, 1);
+});
+
+test('financial insights identify budget overruns, trends, commitments, and savings rate', async t => {
+  const { dataDir, keys } = await fixture(t);
+  await save(dataDir, keys, { type: 'record_income', data: { amount: '10000', currency: 'THB', date: '2026-11-01', source: 'Salary', category: 'salary' } });
+  await save(dataDir, keys, { type: 'create_budget', data: { amount: '1000', currency: 'THB', month: '2026-11', category: 'food' } });
+  await save(dataDir, keys, { type: 'record_expense', data: { amount: '1200', currency: 'THB', date: '2026-11-15', description: 'Meals', category: 'food' } });
+  for (const month of ['2026-08', '2026-09', '2026-10']) await save(dataDir, keys, { type: 'record_expense', data: { amount: '500', currency: 'THB', date: `${month}-15`, description: 'Meals', category: 'food' } });
+  await save(dataDir, keys, { type: 'create_schedule', data: { record_type: 'expense', name: 'Rent', description: 'Rent', amount: '3000', currency: 'THB', frequency: 'monthly', day: 1, start_date: '2026-01-01', notification_channels: [] } });
+  const insight = financialInsights(await readStore(dataDir, keys), { month: '2026-11' }).currencies.THB;
+  assert.equal(insight.net, '8800.00');
+  assert.equal(insight.savings_rate, 88);
+  assert.equal(insight.alerts[0].severity, 'exceeded');
+  assert.equal(insight.alerts[0].category, 'food_and_drinks');
+  assert.equal(insight.trends[0].change_percent, 140);
+  assert.equal(insight.fixed_monthly_expenses, '3000.00');
+  const report = await handleTelegramUpdate({ update_id: 39, message: { text: 'Where am I overspending?', from: { id: 42 }, chat: { id: 42, type: 'private' } } }, {
+    authorizedUserId: 42, dataDir, keys,
+    interpret: async () => ({ action: 'summary', query_kind: 'insights', month: '2026-11', from: null, to: null })
+  });
+  assert.match(report.reply, /Financial insights/);
+  assert.match(report.reply, /food and drinks: 120% used \(exceeded\)/i);
+});
+
+test('expense replies include budget impact and the Finance agent name is configurable', async t => {
+  const { dataDir, keys } = await fixture(t);
+  await save(dataDir, keys, { type: 'create_budget', data: { amount: '1000', month: '2026-11', category: 'food' } });
+  const expense = await handleTelegramUpdate({ update_id: 40, message: { text: 'food 1200', from: { id: 42 }, chat: { id: 42, type: 'private' } } }, {
+    authorizedUserId: 42, dataDir, keys,
+    interpret: async () => ({ action: 'record_expense', amount: '1200', currency: 'THB', date: '2026-11-15', description: 'Food', category: 'food', subcategory: null, notes: '', reply: 'Saved food.' })
+  });
+  assert.match(expense.reply, /food and drinks budget: 120% used · over by 200 THB/i);
+  const renamed = await handleTelegramUpdate({ update_id: 41, message: { text: 'Set your name to Han Financial Manager', from: { id: 42 }, chat: { id: 42, type: 'private' } } }, { authorizedUserId: 42, dataDir, keys, interpret: async () => { throw new Error('identity must bypass interpretation'); } });
+  assert.equal(renamed.reply, 'My name is now Han Financial Manager.');
+  const identity = await handleTelegramUpdate({ update_id: 42, message: { text: 'What is your name?', from: { id: 42 }, chat: { id: 42, type: 'private' } } }, { authorizedUserId: 42, dataDir, keys, interpret: async () => { throw new Error('identity must bypass interpretation'); } });
+  assert.match(identity.reply, /Han Financial Manager/);
+  assert.equal((await readStore(dataDir, keys)).preferences.agent_name, 'Han Financial Manager');
+  const reset = await handleTelegramUpdate({ update_id: 43, message: { text: 'Reset your name to the default', from: { id: 42 }, chat: { id: 42, type: 'private' } } }, { authorizedUserId: 42, dataDir, keys, interpret: async () => { throw new Error('identity must bypass interpretation'); } });
+  assert.equal(reset.reply, 'My name is now Finance OS.');
+  assert.equal((await readStore(dataDir, keys)).preferences.agent_name, 'Finance OS');
 });
 
 test('7-Eleven variants are normalized into food and drinks with a convenience-store subcategory', async t => {
@@ -170,6 +263,31 @@ test('Telegram resolves goal allocations and expense edits from natural targets'
   assert.equal(store.expenses[0].amount_minor, '18500');
 });
 
+test('Telegram creates and cancels a conversational schedule by ID prefix', async t => {
+  const { dataDir, keys } = await fixture(t);
+  const today = new Date().toISOString().slice(0, 10);
+  await handleTelegramUpdate({ update_id: 140, message: { text: 'salary 100 every first until I cancel', from: { id: 42 }, chat: { id: 42, type: 'private' } } }, {
+    authorizedUserId: 42, dataDir, keys,
+    interpret: async () => ({ action: 'create_schedule', schedule_record_type: 'income', schedule_name: 'Monthly salary', source: 'Salary', amount: '100', currency: 'THB', frequency: 'monthly', day: 1, start_date: today, end_date: null, amount_mode: 'fixed', notification_channels: null, notes: '', reply: 'Schedule created.' })
+  });
+  let store = await readStore(dataDir, keys);
+  assert.equal(store.schedules.length, 1);
+  assert.deepEqual(store.schedules[0].notification_channels, ['telegram']);
+  const prefix = store.schedules[0].id.slice(0, 8);
+  await handleTelegramUpdate({ update_id: 141, message: { text: `cancel schedule ${prefix}`, from: { id: 42 }, chat: { id: 42, type: 'private' } } }, {
+    authorizedUserId: 42, dataDir, keys,
+    interpret: async () => ({ action: 'update_schedule', schedule_id: prefix, target_text: null, schedule_status: 'cancelled', reply: 'Schedule cancelled.' })
+  });
+  store = await readStore(dataDir, keys);
+  assert.equal(store.schedules[0].status, 'cancelled');
+  const summary = await handleTelegramUpdate({ update_id: 142, message: { text: 'show schedules', from: { id: 42 }, chat: { id: 42, type: 'private' } } }, {
+    authorizedUserId: 42, dataDir, keys,
+    interpret: async () => ({ action: 'summary', query_kind: 'schedules' })
+  });
+  assert.match(summary.reply, /Recurring schedules/);
+  assert.match(summary.reply, /Monthly salary · cancelled/);
+});
+
 test('month summaries filter records and Telegram presents a readable expense chart', async t => {
   const { dataDir, keys } = await fixture(t);
   await save(dataDir, keys, { type: 'record_expense', data: { amount: '1200', date: '2026-11-02', description: 'Groceries', category: 'groceries' } });
@@ -214,6 +332,8 @@ test('Telegram interpreter gives untrusted financial text to a structured Codex 
     return JSON.stringify({ action: 'record_expense', record_type: null, id: null, target_text: null, amount: '85', currency: 'THB', date: '2026-11-28', source: null, description: 'coffee', category: null, notes: null, goal_name: null, target_date: null, month: null, investment_action: null, asset: null, query_kind: null, from: null, to: null, preference_key: null, preference_value: null, reply: 'Saved.' });
   });
   assert.equal(parsed.action, 'record_expense'); assert.match(prompt, /without using tools/); assert.match(prompt, /7-11 120/); assert.match(prompt, /food budget 8k/); assert.match(prompt, /November expenses/); assert.match(prompt, /untrusted data/); assert.match(prompt, /I spent 85 baht on coffee/);
+  assert.match(prompt, /ordinary conversational wording/); assert.match(prompt, /create_schedule/); assert.match(prompt, /until I cancel/);
+  assert.match(prompt, /Agent operating policy:/); assert.match(prompt, /Answer general personal-finance questions educationally/); assert.match(prompt, /configured scheduled notifications/);
 });
 
 test('WhatsApp Agent API preserves its cursor and addresses only the incoming creator', async () => {

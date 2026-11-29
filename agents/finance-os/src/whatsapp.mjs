@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { handleChatMessage, handleChatMessageSafely, interpretWithCodex, requireCodexLogin } from './chat.mjs';
+import { markNotificationSent, notificationTarget, pendingNotifications, runDueAutomations } from './automation.mjs';
 import { initialize, MacKeychainProvider } from './storage.mjs';
 
 const SERVICE = 'finance-os';
@@ -121,6 +122,16 @@ async function run(dataDir) {
     return result;
   };
 
+  const deliverScheduled = async () => {
+    await runDueAutomations(dataDir, keys);
+    const target = await notificationTarget(dataDir, keys, 'whatsapp');
+    if (!target) return;
+    for (const item of await pendingNotifications(dataDir, keys, 'whatsapp')) {
+      await sendReply({ to: target, text: item.text });
+      await markNotificationSent(dataDir, keys, item.id);
+    }
+  };
+
   if (offset == null) {
     const initial = await getWhatsAppUpdates(apiKey, { timeout: 0 });
     if (initial.nextOffset != null) {
@@ -131,6 +142,7 @@ async function run(dataDir) {
 
   while (!stopping) {
     try {
+      await deliverScheduled();
       const update = await getWhatsAppUpdates(apiKey, { offset, timeout: 25 });
       await processWhatsAppUpdate(update, {
         dataDir, keys, interpret: interpretWithCodex,
@@ -141,6 +153,7 @@ async function run(dataDir) {
         offset = update.nextOffset;
         await writeState(stateFile, { offset });
       }
+      await deliverScheduled();
     } catch (error) {
       process.stderr.write(`${new Date().toISOString()} ${error.message}\n`);
       await new Promise(resolve => setTimeout(resolve, 3000));

@@ -1,5 +1,6 @@
 # Finance OS instructions
 
+- Follow the repository `AGENT_STANDARD.md`; keep `AGENT.md`, `SKILL.md`, the user guide, runtime behavior, and synthetic tests aligned with it.
 - Scope is limited to income, expenses, goals, budgets, investments, and confirmed preferences.
 - Keep the encrypted local store authoritative and this agent independent of other agents.
 - Use synthetic data in development and tests. Never commit financial data, credentials, tokens, or keys.

@@ -2,7 +2,7 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "action": { "type": "string", "enum": ["record_income", "record_expense", "create_goal", "allocate_goal", "create_budget", "record_investment", "update_record", "delete_record", "delete_all_expenses", "set_preference", "summary", "list", "clarify"] },
+    "action": { "type": "string", "enum": ["record_income", "record_expense", "create_goal", "allocate_goal", "create_budget", "record_investment", "create_schedule", "update_schedule", "record_schedule_occurrence", "update_record", "delete_record", "delete_all_expenses", "set_preference", "summary", "list", "financial_question", "clarify"] },
     "record_type": { "type": ["string", "null"] },
     "id": { "type": ["string", "null"] },
     "target_text": { "type": ["string", "null"] },
@@ -19,6 +19,17 @@
     "month": { "type": ["string", "null"] },
     "investment_action": { "type": ["string", "null"] },
     "asset": { "type": ["string", "null"] },
+    "schedule_id": { "type": ["string", "null"] },
+    "schedule_name": { "type": ["string", "null"] },
+    "schedule_record_type": { "type": ["string", "null"] },
+    "frequency": { "type": ["string", "null"] },
+    "day": { "type": ["integer", "null"] },
+    "yearly_month": { "type": ["integer", "null"] },
+    "start_date": { "type": ["string", "null"] },
+    "end_date": { "type": ["string", "null"] },
+    "amount_mode": { "type": ["string", "null"] },
+    "notification_channels": { "type": ["array", "null"], "items": { "type": "string", "enum": ["telegram", "whatsapp"] } },
+    "schedule_status": { "type": ["string", "null"] },
     "query_kind": { "type": ["string", "null"] },
     "from": { "type": ["string", "null"] },
     "to": { "type": ["string", "null"] },
@@ -26,5 +37,5 @@
     "preference_value": { "type": ["string", "null"] },
     "reply": { "type": "string" }
   },
-  "required": ["action", "record_type", "id", "target_text", "amount", "currency", "date", "source", "description", "category", "subcategory", "notes", "goal_name", "target_date", "month", "investment_action", "asset", "query_kind", "from", "to", "preference_key", "preference_value", "reply"]
+  "required": ["action", "record_type", "id", "target_text", "amount", "currency", "date", "source", "description", "category", "subcategory", "notes", "goal_name", "target_date", "month", "investment_action", "asset", "schedule_id", "schedule_name", "schedule_record_type", "frequency", "day", "yearly_month", "start_date", "end_date", "amount_mode", "notification_channels", "schedule_status", "query_kind", "from", "to", "preference_key", "preference_value", "reply"]
 }

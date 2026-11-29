@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { handleChatMessage, handleChatMessageSafely, interpretWithCodex, requireCodexLogin } from './chat.mjs';
+import { markNotificationSent, pendingNotifications, runDueAutomations } from './automation.mjs';
 import { initialize, MacKeychainProvider } from './storage.mjs';
 
 export { GENERIC_ERROR_REPLY, interpretWithCodex } from './chat.mjs';
@@ -50,8 +51,16 @@ async function run(dataDir) {
   let offset = 0, stopping = false;
   process.once('SIGTERM', () => stopping = true);
   process.once('SIGINT', () => stopping = true);
+  const deliverScheduled = async () => {
+    await runDueAutomations(dataDir, keys);
+    for (const item of await pendingNotifications(dataDir, keys, 'telegram')) {
+      await telegramCall(token, 'sendMessage', { chat_id: userId, text: item.text });
+      await markNotificationSent(dataDir, keys, item.id);
+    }
+  };
   while (!stopping) {
     try {
+      await deliverScheduled();
       const updates = await telegramCall(token, 'getUpdates', { offset, timeout: 30, allowed_updates: ['message'] });
       for (const update of updates) {
         offset = Math.max(offset, update.update_id + 1);
@@ -61,6 +70,7 @@ async function run(dataDir) {
         });
         if (!result.unauthorized && result.accepted && update.message?.chat?.id) await telegramCall(token, 'sendMessage', { chat_id: update.message.chat.id, text: result.reply });
       }
+      await deliverScheduled();
     } catch (error) {
       process.stderr.write(`${new Date().toISOString()} ${error.message}\n`);
       await new Promise(resolve => setTimeout(resolve, 2000));

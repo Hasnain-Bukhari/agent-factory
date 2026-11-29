@@ -4,6 +4,8 @@ Finance OS is a private, single-user personal-finance agent. It understands natu
 
 It is intentionally focused on everyday personal finance rather than bookkeeping, tax accounting, or bank automation.
 
+Its runtime operating policy is in `AGENT.md`; its Codex operating workflow is in `SKILL.md`. Both follow the repository `AGENT_STANDARD.md`.
+
 ## Features
 
 ### Income
@@ -81,6 +83,58 @@ The index fund is now valued at 21,500 THB.
 Show my investment summary.
 ```
 
+### Recurring schedules
+
+- Create monthly or yearly schedules for fixed income, fixed expenses, variable bills, and investment activity.
+- Automatically post fixed occurrences without asking for confirmation each month.
+- Ask for the actual amount when a scheduled bill varies.
+- Notify Telegram, WhatsApp, both connected channels, or neither.
+- Update, pause, resume, or cancel a schedule by its stable ID without changing earlier records.
+- Prevent duplicate occurrences when both messaging processes are running or a process restarts.
+
+Example requests:
+
+```text
+Add my 50,000 THB salary on the 1st of every month and tell me on both channels.
+Rent is 12,000 THB every month until I cancel it.
+Remind me for the electricity bill on the 10th; the amount changes.
+Invest 5,000 THB in Mutual Fund A every month and notify me on WhatsApp.
+Pause schedule ab12cd34.
+Cancel my rent schedule.
+```
+
+On the first active run in a new month, the most recent category budgets are copied forward once. Finance OS sends the assigned values and lets the user update only the categories that changed.
+
+### Questions and financial insights
+
+- Answer general personal-finance questions without changing stored data.
+- Analyze recorded cash flow, savings rate, budget utilization, fixed commitments, largest expenses, awaiting bills, and category trends.
+- Warn when a category or overall budget reaches 80% and identify limits exceeded above 100%.
+- Compare the current month with the previous three complete months while clearly labeling partial-month data.
+- Add relevant budget impact to saved-expense replies.
+- Keep calculations local and bounded as history grows; the model receives aggregates and a small relevant record window rather than the complete store.
+
+Examples:
+
+```text
+Which categories exceeded their budgets this month?
+Where am I spending more than usual?
+What is my savings rate?
+Explain how an emergency fund works.
+```
+
+### Configurable name
+
+The owner can set, inspect, change, or reset the agent's conversational name:
+
+```text
+Set your name to Han Financial Manager.
+What is your name?
+Reset your name to the default.
+```
+
+This changes self-identification only. It does not rename Telegram or WhatsApp accounts, credentials, files, or storage namespaces.
+
 ### Privacy and reliability
 
 - AES-256-GCM authenticated encryption for the complete local store.
@@ -108,11 +162,11 @@ Codex desktop, Telegram, or WhatsApp message
  Encrypted local store with verified writes
 ```
 
-For Telegram and WhatsApp, natural-language interpretation runs through `codex exec` using the existing ChatGPT/Codex login. No OpenAI API key is required. Each interpretation run is ephemeral, read-only, and constrained by `chat-output.schema.json`.
+For Telegram and WhatsApp, natural-language interpretation runs through an agent-local provider boundary backed by `codex exec` and the existing ChatGPT/Codex login. No OpenAI API key is required. Each interpretation run is ephemeral, read-only, constrained by `chat-output.schema.json`, and includes the local `AGENT.md` policy. An SDK provider may be added behind the same validated boundary later without changing finance persistence or channel behavior.
 
 Telegram and WhatsApp summaries are rendered as compact, human-readable reports instead of JSON. Expense summaries include totals, transaction count, daily average, category bars, a daily trend sparkline, and the largest transactions. Requests such as `November expenses`, `expenses for the last 3 days`, and `summary of last month` are supported. Charts are rendered as message text so financial data is not sent to an external charting service.
 
-Both messaging channels use the same encrypted Finance OS store, but each incoming message is answered only on its originating channel. Message identities and pending destructive confirmations are namespaced by channel and sender, so a Telegram confirmation cannot authorize a WhatsApp request or the reverse.
+Both messaging channels use the same encrypted Finance OS store, but each incoming message is answered only on its originating channel. Recurring schedules may additionally send proactive notices to the channel or channels selected on that schedule. Message identities and pending destructive confirmations remain namespaced by channel and sender, so a Telegram confirmation cannot authorize a WhatsApp request or the reverse.
 
 Expense descriptions matching `Seven Eleven`, `7 Eleven`, `7-11`, or `7/11` are normalized to `7-Eleven`, categorized as `food_and_drinks`, and given the subcategory `convenience_store`.
 
@@ -343,6 +397,7 @@ node finance.mjs list --type expense
 node finance.mjs list --type goal
 node finance.mjs list --type budget
 node finance.mjs list --type investment
+node finance.mjs list --type schedule
 ```
 
 ### Generate summaries
@@ -354,10 +409,14 @@ node finance.mjs summary --kind expenses
 node finance.mjs summary --kind goals
 node finance.mjs summary --kind budgets --month 2026-11
 node finance.mjs summary --kind investments
+node finance.mjs summary --kind schedules
+node finance.mjs summary --kind insights
 node finance.mjs summary --kind preferences
 ```
 
 Income and expense summaries can be filtered with `--from YYYY-MM-DD`, `--to YYYY-MM-DD`, or `--month YYYY-MM`.
+
+The messaging processes run due schedules automatically. For a controlled local check or synthetic test profile, run `node finance.mjs run-due --date YYYY-MM-DD`.
 
 ### Apply a validated command
 
@@ -478,6 +537,8 @@ npm test
 Tests use synthetic temporary data and cover:
 
 - The five finance capabilities
+- Fixed, variable, cancelled, and duplicate-safe recurring schedules
+- Monthly budget rollover and category-specific updates
 - Encryption and incorrect-key rejection
 - Backup and restore
 - Concurrent write serialization

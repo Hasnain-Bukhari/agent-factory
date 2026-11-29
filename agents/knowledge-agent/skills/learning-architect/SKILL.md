@@ -1,3 +1,8 @@
+---
+name: learning-architect
+description: Create or substantially replan a learning program from the learner's goal, current knowledge, time budget, and optional deadline.
+---
+
 # Learning Architect
 
 Use this skill only when creating or substantially replanning a learning program.

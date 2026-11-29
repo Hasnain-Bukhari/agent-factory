@@ -19,9 +19,12 @@ The repository currently contains **Finance OS** and **Knowledge Agent**. Both r
 ```text
 agent-factory/
 ├── AGENTS.md                 # Repository-wide engineering and safety rules
+├── AGENT_STANDARD.md         # Mandatory current and future agent contract
 ├── README.md                 # This project guide
+├── templates/agent/          # Starter policies, skill, and acceptance checklist
 └── agents/
     ├── finance-os/
+    │   ├── AGENT.md          # Finance OS runtime operating policy
     │   ├── AGENTS.md         # Finance OS-specific implementation rules
     │   ├── SKILL.md          # Instructions Codex uses to operate Finance OS
     │   ├── README.md         # Complete user and operator guide
@@ -162,11 +165,11 @@ npm test
 
 ## Adding another agent
 
-1. Create `agents/<agent-name>/` using lowercase kebab-case.
-2. Add a focused `SKILL.md`, an agent-specific `AGENTS.md`, and a practical `README.md`.
-3. Keep its source, schemas, references, tests, integrations, and memory namespace inside its directory.
-4. Define where its private runtime data and secrets live.
-5. Add synthetic tests for its core behavior and safety boundaries.
-6. Add it to the available-agents section in this README.
+1. Read `AGENT_STANDARD.md` and copy the files from `templates/agent/` into a new lowercase kebab-case `agents/<agent-name>/` boundary.
+2. Replace the template's generic domain text with a precise purpose, supported operations, exclusions, authoritative state, and focused skill routing.
+3. Keep its source, schemas, references, tests, integrations, credentials, and memory namespace inside its directory.
+4. Implement persistent conversational naming and an agent-local model provider boundary. Codex CLI saved login is the default; an SDK provider is optional behind the same validated interface.
+5. Implement private owner-only Telegram and WhatsApp adapters so either, both, or neither can be enabled without duplicate mutations.
+6. Complete `ACCEPTANCE.md` with synthetic tests, document private runtime and secret locations, and add the agent to this README.
 
-Do not introduce a central registry, shared runtime, orchestration layer, or scaffolding framework until real reuse across at least two agents makes it necessary.
+The templates standardize product behavior without creating a central registry, shared memory, shared credentials, or a required shared runtime. Extract common runtime code only after its interface is stable and the affected agents retain independent data and security boundaries.

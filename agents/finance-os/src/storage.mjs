@@ -32,9 +32,18 @@ export class MacKeychainProvider {
 export function emptyStore() {
   return {
     version: 1,
-    preferences: { currency: 'THB', timezone: 'Asia/Bangkok', category_rules: {} },
-    incomes: [], expenses: [], goals: [], budgets: [], investments: [], processed_messages: [], pending_actions: {}
+    preferences: { currency: 'THB', timezone: 'Asia/Bangkok', agent_name: 'Finance OS', category_rules: {}, channel_targets: {} },
+    incomes: [], expenses: [], goals: [], budgets: [], investments: [], schedules: [], schedule_occurrences: [], budget_rollovers: [], notification_outbox: [], processed_messages: [], pending_actions: {}
   };
+}
+
+function upgradeStore(store) {
+  store.preferences ||= {};
+  if (typeof store.preferences.agent_name !== 'string' || !store.preferences.agent_name.trim()) store.preferences.agent_name = 'Finance OS';
+  if (!store.preferences.channel_targets || typeof store.preferences.channel_targets !== 'object' || Array.isArray(store.preferences.channel_targets)) store.preferences.channel_targets = {};
+  for (const key of ['incomes', 'expenses', 'goals', 'budgets', 'investments', 'schedules', 'schedule_occurrences', 'budget_rollovers', 'notification_outbox', 'processed_messages']) if (!Array.isArray(store[key])) store[key] = [];
+  if (!store.pending_actions || typeof store.pending_actions !== 'object' || Array.isArray(store.pending_actions)) store.pending_actions = {};
+  return store;
 }
 
 function assertKey(key) {
@@ -95,9 +104,7 @@ export async function initialize(dir, keys) {
 
 export async function readStore(dir, keys) {
   const envelope = JSON.parse(await readFile(path.join(dir, FILE), 'utf8'));
-  const store = decryptStore(envelope, keys.get());
-  if (!store.pending_actions || typeof store.pending_actions !== 'object' || Array.isArray(store.pending_actions)) store.pending_actions = {};
-  return store;
+  return upgradeStore(decryptStore(envelope, keys.get()));
 }
 
 export async function updateStore(dir, keys, mutate) {

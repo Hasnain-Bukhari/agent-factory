@@ -5,10 +5,12 @@ These instructions apply to the whole repository. A nested `AGENTS.md` may add s
 ## Repository contract
 
 - Treat every directory under `agents/` as a standalone product boundary.
+- Follow `AGENT_STANDARD.md` for every current agent and every new agent. A nested policy may be stricter but must not remove a mandatory capability or safety boundary.
 - Keep its skill, instructions, schemas, references, tests, and memory namespace inside that directory.
 - Do not introduce a required shared runtime until reuse is demonstrated across at least two agents.
 - Do not read or write another agent's memory namespace.
 - Keep user setup code-free: automate project changes and explain only unavoidable consent or account-connection actions.
+- Start new agents from `templates/agent/` and replace the domain-specific guidance before treating the agent as complete.
 
 ## Safety and data
 

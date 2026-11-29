@@ -1,3 +1,8 @@
+---
+name: knowledge-assessment
+description: Assess an actual learner answer against a selected program task and record only demonstrated evidence of understanding.
+---
+
 # Knowledge Assessment
 
 Use this skill only to assess an actual learner answer for a selected program task.

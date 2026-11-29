@@ -178,6 +178,7 @@ export function defaultProfile() {
   return {
     version: 1,
     name: null,
+    agent_name: 'Knowledge Agent',
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     learning_preferences: {},
     updated_at: new Date().toISOString()
@@ -191,6 +192,10 @@ export async function initializeMemory(memoryDir) {
   const automationFile = path.join(memoryDir, 'automation.json');
   const programsDir = path.join(memoryDir, 'programs');
   if (!await exists(profileFile)) await writeJson(profileFile, defaultProfile());
+  else {
+    const profile = await readJson(profileFile);
+    if (typeof profile.agent_name !== 'string' || !profile.agent_name.trim()) await updateJson(profileFile, defaultProfile(), current => ({ ...defaultProfile(), ...current, agent_name: 'Knowledge Agent' }));
+  }
   if (!await exists(programsFile)) {
     await writeJson(programsFile, { version: 1, selected_program_id: null, programs: [] });
   }

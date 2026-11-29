@@ -1,3 +1,8 @@
+---
+name: personal-tutor
+description: Answer interactive questions inside one selected learning program using bounded context and reviewed source evidence.
+---
+
 # Personal Tutor
 
 Use this skill for interactive questions inside one selected learning program.

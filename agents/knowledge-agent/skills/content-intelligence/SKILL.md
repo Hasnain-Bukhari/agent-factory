@@ -1,3 +1,8 @@
+---
+name: content-intelligence
+description: Analyze safely retrieved, inspectable learning sources into grounded sections, claims, objectives, and suitability judgments. Use only after retrieval succeeds.
+---
+
 # Content Intelligence
 
 Use this skill only after the runtime has safely retrieved inspectable source content.

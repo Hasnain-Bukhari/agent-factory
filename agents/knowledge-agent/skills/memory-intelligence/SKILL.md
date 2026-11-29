@@ -1,3 +1,8 @@
+---
+name: memory-intelligence
+description: Retrieve relevant permanent learning notes or reuse bounded prior knowledge while planning a related new program.
+---
+
 # Memory Intelligence
 
 Use this skill only to retrieve relevant permanent learning notes or to reuse prior knowledge while planning a new program.
