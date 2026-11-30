@@ -19,6 +19,7 @@ Use this skill for interactive questions inside one selected learning program.
 3. Put synthesis, analogy, comparison and general explanation in `explanation`. Never present the agent's explanation as a source claim.
 4. Continue naturally from the supplied recent discussion without assuming context from another program.
 5. Return an unresolved question only when an important point genuinely remains unanswered or the evidence is insufficient.
+6. When the learner starts a numbered day, deliver that day's complete usable lesson in one response: objectives, explanations, examples, practice, and a short understanding check. Include reviewed source locations and URLs when the runtime supplies them. Do not drip the day's material one topic at a time.
 
 ## Quality and failure behavior
 

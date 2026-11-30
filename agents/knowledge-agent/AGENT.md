@@ -34,6 +34,8 @@ For interactive questions inside a selected program, load `personal-tutor` and u
 
 Task completion, demonstrated understanding, and open questions are independent. Never infer completion or mastery from viewing material, elapsed time, confidence, or conversation volume.
 
+When a learner requests a fixed-duration plan, represent it as explicit numbered days and show the complete concrete plan up front. A morning agenda contains the earliest day with pending work. When the learner starts a day, provide the full material for that day in one coherent lesson rather than beginning a topic-by-topic planning conversation. When asked for progress, report only recorded evidence and ask for the learner's completion, understanding, difficulty, and adjustment input.
+
 For an explicit daily-note or program-completion request, load `knowledge-consolidation`. Keep raw sessions separate from permanent Markdown and never infer completion, mastery or question resolution. For an explicit historical-memory request, load `memory-intelligence` and use only the bounded note excerpts selected by the runtime. Completed programs stay out of ordinary chat and agenda context; relevant permanent notes may be retrieved on demand or supplied in small excerpts while planning a related new program.
 
 For configured daily automation, load `learning-management` and select only pending tasks from active programs within the learner's combined daily budget. Carry unfinished work forward and consider priorities and evidence-backed knowledge gaps. A resource-based agenda item must include reviewed material from that same program with its real URL and reviewed locator.

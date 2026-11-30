@@ -323,5 +323,12 @@ export function createResearchService({ files, programs, provider, fetchImpl = g
     return results;
   }
 
-  return { research, source, evidence, modes: structuredClone(MODES) };
+  async function reviewedEvidence(reference, { question = '', limit = MAX_TUTOR_SOURCES } = {}) {
+    const program = await programs.read(reference);
+    const resources = await readJson(resourceFile(files, program.id), defaultResources());
+    const ids = resources.sources.filter(item => item.access_status === 'reviewed').slice(0, Math.min(MAX_TUTOR_SOURCES, limit)).map(item => item.id);
+    return ids.length ? evidence(program.id, ids, { question }) : [];
+  }
+
+  return { research, source, evidence, reviewedEvidence, modes: structuredClone(MODES) };
 }

@@ -33,10 +33,12 @@ function model(calls = {}) {
         title: input.goal,
         roadmap: [{ title: 'Foundation' }],
         milestones: [{ title: 'Foundation', outcome: 'Explain and apply it' }],
-        daily_tasks: [
-          { milestone_id: 'milestone-1', title: `${input.goal} reading`, objective: 'Study reviewed evidence', estimated_minutes: 15, resource_based: true },
-          { milestone_id: 'milestone-1', title: `${input.goal} practice`, objective: 'Apply the idea', estimated_minutes: 15, resource_based: false }
-        ]
+        daily_tasks: input.duration_days
+          ? Array.from({ length: input.duration_days }, (_, index) => ({ day_number: index + 1, milestone_id: 'milestone-1', title: `${input.goal} day ${index + 1}`, objective: index ? 'Apply and review the idea' : 'Study the foundation', estimated_minutes: 15, resource_based: index === 0 }))
+          : [
+              { day_number: 1, milestone_id: 'milestone-1', title: `${input.goal} reading`, objective: 'Study reviewed evidence', estimated_minutes: 15, resource_based: true },
+              { day_number: 1, milestone_id: 'milestone-1', title: `${input.goal} practice`, objective: 'Apply the idea', estimated_minutes: 15, resource_based: false }
+            ]
       };
     },
     async discoverSources({ program }) {
@@ -78,6 +80,17 @@ function model(calls = {}) {
         used += task.estimated_minutes;
       }
       return { items };
+    },
+    async buildDailyLesson({ context }) {
+      const source = context.evidence[0]?.source;
+      return {
+        overview: `Complete material for day ${context.day_number}.`,
+        concepts: context.tasks.map(task => ({ title: task.title, explanation: task.objective })),
+        examples: ['A concrete worked example.'],
+        exercises: ['Apply the concept in a small exercise.'],
+        understanding_check: ['Explain the concept in your own words.'],
+        source_claims: source ? [{ claim: 'Reviewed daily claim', source_id: source.id, locator: 'Overview' }] : []
+      };
     }
   };
 }
@@ -152,6 +165,27 @@ test('multiple programs remain isolated through lifecycle changes and restart', 
   assert.deepEqual((await restarted.listPrograms()).map(item => item.id), [high.id, low.id]);
   assert.equal((await restarted.getProgram(high.id)).goal, 'Cloud Certification');
   assert.notEqual(path.join(memoryDir, 'programs', high.id), path.join(memoryDir, 'programs', low.id));
+});
+
+test('fixed-duration plans expose complete days, full daily material, and input-seeking progress', async t => {
+  const memoryDir = await temporaryDirectory(t);
+  const agent = await createKnowledgeAgent(options(memoryDir, model()));
+  const plan = await agent.reply('/plan 3 | Model Context Protocol | Beginner | 30');
+  assert.match(plan, /Day 1/);
+  assert.match(plan, /Day 2/);
+  assert.match(plan, /Day 3/);
+  const created = await agent.getProgram('Model Context Protocol');
+  assert.deepEqual([...new Set(created.daily_tasks.map(task => task.day_number))], [1, 2, 3]);
+  await agent.research({ program: created.id, query: 'Model Context Protocol foundation', mode: 'quick' });
+  const lesson = await agent.reply('start day 1');
+  assert.match(lesson, /Complete material for day 1/);
+  assert.match(lesson, /Practice:/);
+  assert.match(lesson, /Reviewed resources:/);
+  const progress = await agent.reply('progress');
+  assert.match(progress, /0\/3 completed/);
+  assert.match(progress, /Your input is needed/);
+  assert.match(await agent.reply('I completed task-1'), /1\/3 completed/);
+  assert.equal((await agent.getAgenda())[0].day_number, 2);
 });
 
 test('research stores program-local reviewed evidence and rejects unsafe candidates', async t => {

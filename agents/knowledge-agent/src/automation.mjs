@@ -103,7 +103,7 @@ function cleanAgenda(result, candidates, budget) {
     const resourceBased = task.resource_based === true || item.resource_based;
     if (resourceBased && !sources.length) throw new Error(`Resource-based task ${task.id} has no reviewed material.`);
     const reason = typeof item.reason === 'string' && item.reason.trim() ? item.reason.trim().slice(0, 2_000) : 'Pending work selected for today.';
-    return { program_id: program.id, program_title: program.title, priority: program.priority, task_id: task.id, title: task.title, objective: task.objective, estimated_minutes: task.estimated_minutes, reason, resource_based: resourceBased, sources };
+    return { program_id: program.id, program_title: program.title, priority: program.priority, day_number: task.day_number, task_id: task.id, title: task.title, objective: task.objective, estimated_minutes: task.estimated_minutes, reason, resource_based: resourceBased, sources };
   });
   const totalMinutes = items.reduce((sum, item) => sum + item.estimated_minutes, 0);
   if (totalMinutes > budget) throw new Error(`Generated agenda exceeds the combined daily budget (${totalMinutes}/${budget} minutes).`);
@@ -117,7 +117,7 @@ function renderAgenda(date, items, budget) {
   let current = null;
   for (const item of items) {
     if (current !== item.program_id) {
-      lines.push('', `${compact(item.program_title, 80)} (priority ${item.priority})`);
+      lines.push('', `${compact(item.program_title, 80)} — Day ${item.day_number} (priority ${item.priority})`);
       current = item.program_id;
     }
     lines.push(`- ${compact(item.title, 100)} (${item.task_id}) — ${item.estimated_minutes} minutes`, `  ${compact(item.reason, 100)}`);
@@ -247,8 +247,10 @@ export function createAutomationService({ files, programs, provider, profile, no
     const result = [];
     for (const summary of summaries) {
       const state = await programs.read(summary.id);
-      const tasks = state.daily_tasks.filter(task => task.status === 'pending');
-      if (!tasks.length) continue;
+      const pending = state.daily_tasks.filter(task => task.status === 'pending');
+      if (!pending.length) continue;
+      const day = Math.min(...pending.map(task => task.day_number));
+      const tasks = pending.filter(task => task.day_number === day);
       const resources = await readJson(resourcesFile(files, state.id), { version: 1, sources: [], queries: [] });
       result.push({
         id: state.id, title: state.title, goal: state.goal, priority: state.priority, time_budget_minutes: state.time_budget_minutes,

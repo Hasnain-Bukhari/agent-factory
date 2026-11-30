@@ -119,6 +119,31 @@ export async function createKnowledgeAgent({ agentDir, memoryDir, provider, rese
     return `Daily automation is ${config.enabled ? 'enabled' : 'disabled'}. Agenda ${config.agenda_time}, evening ${config.evening_time}, combined budget ${config.combined_daily_minutes} minutes. Delivery is ${channel ? `ready on ${channel}` : 'waiting for an authorized owner conversation'}.`;
   }
 
+  function formatPlan(program) {
+    const lines = [`${program.title} — ${program.duration_days ? `${program.duration_days}-day plan` : 'learning plan'}`, `Goal: ${program.goal}`, `Daily budget: ${program.time_budget_minutes} minutes`];
+    const days = new Map();
+    for (const task of program.daily_tasks) {
+      if (!days.has(task.day_number)) days.set(task.day_number, []);
+      days.get(task.day_number).push(task);
+    }
+    for (const [day, tasks] of [...days].sort((left, right) => left[0] - right[0])) {
+      lines.push('', `Day ${day} — ${tasks.reduce((sum, task) => sum + task.estimated_minutes, 0)} minutes`);
+      for (const task of tasks) lines.push(`- ${task.title}: ${task.objective} (${task.estimated_minutes} minutes)`);
+    }
+    lines.push('', 'When you are ready, say “start day 1” and I will give you the full material for that day.');
+    return lines.join('\n');
+  }
+
+  function formatProgress(progress) {
+    const total = progress.completed.length + progress.pending.length;
+    const demonstrated = progress.program.understanding.filter(item => item.level === 'demonstrated').length;
+    const lines = [`Progress — ${progress.program.title}`, `Tasks: ${progress.completed.length}/${total} completed`, `Demonstrated understanding records: ${demonstrated}`];
+    if (progress.completed.length) lines.push('', 'Completed:', ...progress.completed.map(task => `- Day ${task.day_number}: ${task.title} (${task.id})`));
+    if (progress.pending.length) lines.push('', `Current day: ${progress.current_day}`, 'Remaining:', ...progress.pending.map(task => `- Day ${task.day_number}: ${task.title} (${task.id})`));
+    lines.push('', 'Your input is needed: what did you complete, what do you understand, where did you struggle, and should I adjust the next day? To record completion, reply “completed task-1” or “completed task-1, task-2”. I will not infer completion.');
+    return lines.join('\n');
+  }
+
   async function closeDay(reference) {
     const runtime = automationRuntime();
     const date = await runtime.localDate();
@@ -161,6 +186,32 @@ export async function createKnowledgeAgent({ agentDir, memoryDir, provider, rese
       return formatAutomationStatus(state);
     }
     if (/^\/schedule\b/i.test(text)) return 'Use /schedule HH:MM HH:MM MINUTES, /schedule status, or /schedule off. Use /delivery here to move scheduled delivery to this channel.';
+    const planMatch = text.match(/^\/?plan\s+(\d+)\s*(?:days?)?\s*\|\s*([^|]+)\|\s*([^|]+)\|\s*(\d+)\s*(?:minutes?)?$/i);
+    if (planMatch) {
+      const program = await programs.create({ duration_days: planMatch[1], goal: planMatch[2].trim(), current_knowledge: planMatch[3].trim(), time_budget_minutes: planMatch[4] });
+      await programs.select(program.id);
+      return formatPlan(program);
+    }
+    if (/^\/?plan\b/i.test(text)) return 'Use: /plan DAYS | GOAL | CURRENT KNOWLEDGE | MINUTES. Example: /plan 3 | Learn MCP | Beginner | 60';
+    const startDayMatch = text.match(/^\/?start\s+day\s+(\d+)[.!]?$/i);
+    if (startDayMatch) {
+      const selected = await programs.selected();
+      if (!selected) return 'Create or select a learning program before starting a day.';
+      return (await tutoringRuntime().startDay({ program: selected.id, day: startDayMatch[1], instructions: await tutoringSkills('tutor') })).response;
+    }
+    if (/^\/?(?:show\s+)?progress[.!]?$/i.test(text) || /^what(?:'s| is) my progress\??$/i.test(text)) {
+      await loadSkill(agentDir, 'learning-management');
+      const selected = await programs.selected();
+      if (!selected) return 'Create or select a learning program before checking progress.';
+      return formatProgress(await programs.progress(selected.id));
+    }
+    const completedTasks = text.match(/^(?:i\s+(?:have\s+)?)?completed\s+(task-\d+(?:\s*,\s*task-\d+)*)[.!]?$/i);
+    if (completedTasks) {
+      const selected = await programs.selected();
+      if (!selected) return 'Create or select a learning program before recording completion.';
+      for (const task of completedTasks[1].split(',').map(item => item.trim())) await programs.setTaskStatus(selected.id, task, 'completed');
+      return formatProgress(await programs.progress(selected.id));
+    }
     if (/^\/today$/i.test(text)) {
       await loadSkill(agentDir, 'learning-management');
       const date = await automationRuntime().localDate();
@@ -332,6 +383,19 @@ export async function createKnowledgeAgent({ agentDir, memoryDir, provider, rese
 
     createProgram(input) {
       return programs.create(input);
+    },
+
+    async startDay(day, program) {
+      const reference = program || (await programs.selected())?.id;
+      if (!reference) throw new Error('Create or select a learning program before starting a day.');
+      return tutoringRuntime().startDay({ program: reference, day, instructions: await tutoringSkills('tutor') });
+    },
+
+    async getProgress(program) {
+      const reference = program || (await programs.selected())?.id;
+      if (!reference) throw new Error('Create or select a learning program before checking progress.');
+      await loadSkill(agentDir, 'learning-management');
+      return programs.progress(reference);
     },
 
     async listPrograms(options) {

@@ -24,6 +24,15 @@ function timeBudget(value) {
   return number;
 }
 
+function durationDays(value) {
+  if (value === undefined || value === null || value === '') return null;
+  const number = Number(value);
+  if (!Number.isInteger(number) || number < 1 || number > 365) {
+    throw new Error('duration_days must be an integer from 1 to 365.');
+  }
+  return number;
+}
+
 function priorityValue(value = 3) {
   const number = Number(value);
   if (!Number.isInteger(number) || number < 1 || number > 5) {
@@ -65,7 +74,7 @@ function uniqueId(title, ids) {
   throw new Error('Could not allocate a unique program ID.');
 }
 
-function cleanPlan(plan, budget) {
+function cleanPlan(plan, budget, duration) {
   if (!plan || typeof plan !== 'object' || Array.isArray(plan)) throw new Error('Planner returned an invalid program plan.');
   const title = requiredText(plan.title, 'plan.title');
   if (!Array.isArray(plan.roadmap) || !plan.roadmap.length) throw new Error('Planner must return a non-empty roadmap.');
@@ -92,6 +101,7 @@ function cleanPlan(plan, budget) {
       : milestones[Math.min(index, milestones.length - 1)].id;
     return {
       id: `task-${index + 1}`,
+      day_number: Number(item?.day_number),
       milestone_id: milestoneId,
       title: requiredText(item?.title, `daily_tasks[${index}].title`),
       objective: requiredText(item?.objective, `daily_tasks[${index}].objective`),
@@ -100,6 +110,20 @@ function cleanPlan(plan, budget) {
       status: 'pending'
     };
   });
+  if (dailyTasks.some(task => !Number.isInteger(task.day_number) || task.day_number < 1 || task.day_number > (duration || 365))) {
+    throw new Error('Every daily task must have a valid day_number.');
+  }
+  if (duration) {
+    const plannedDays = new Set(dailyTasks.map(task => task.day_number));
+    for (let day = 1; day <= duration; day += 1) {
+      if (!plannedDays.has(day)) throw new Error(`Planner omitted day ${day} from the requested ${duration}-day plan.`);
+    }
+  }
+  const minutesByDay = new Map();
+  for (const task of dailyTasks) minutesByDay.set(task.day_number, (minutesByDay.get(task.day_number) || 0) + task.estimated_minutes);
+  for (const [day, minutes] of minutesByDay) {
+    if (minutes > budget) throw new Error(`Day ${day} exceeds the daily time budget (${minutes}/${budget} minutes).`);
+  }
   return { title, roadmap, milestones, daily_tasks: dailyTasks };
 }
 
@@ -122,7 +146,8 @@ function summaryFromState(state) {
 function learningState(state) {
   return {
     ...state,
-    daily_tasks: Array.isArray(state.daily_tasks) ? state.daily_tasks.map(task => ({ ...task, resource_based: taskResourceBased(task) })) : [],
+    duration_days: Number.isInteger(state.duration_days) ? state.duration_days : null,
+    daily_tasks: Array.isArray(state.daily_tasks) ? state.daily_tasks.map(task => ({ ...task, day_number: Number.isInteger(task.day_number) ? task.day_number : 1, resource_based: taskResourceBased(task) })) : [],
     understanding: Array.isArray(state.understanding) ? state.understanding : [],
     open_questions: Array.isArray(state.open_questions) ? state.open_questions : [],
     knowledge_gaps: Array.isArray(state.knowledge_gaps) ? state.knowledge_gaps : [],
@@ -204,6 +229,7 @@ export function createProgramService({ files, planProgram, priorKnowledge }) {
       const currentKnowledge = requiredText(input.current_knowledge, 'current_knowledge');
       const budget = timeBudget(input.time_budget_minutes);
       const deadline = deadlineValue(input.deadline);
+      const duration = durationDays(input.duration_days);
       const priority = priorityValue(input.priority);
       if (typeof planProgram !== 'function') throw new Error('A program planner is required to create a program.');
       const relevantPriorKnowledge = typeof priorKnowledge === 'function' ? await priorKnowledge(goal) : [];
@@ -212,8 +238,9 @@ export function createProgramService({ files, planProgram, priorKnowledge }) {
         current_knowledge: currentKnowledge,
         time_budget_minutes: budget,
         deadline,
+        duration_days: duration,
         relevant_prior_knowledge: relevantPriorKnowledge
-      }), budget);
+      }), budget, duration);
       const now = new Date().toISOString();
       let created;
       await updateJson(files.programsFile, { version: 1, selected_program_id: null, programs: [] }, async current => {
@@ -226,6 +253,7 @@ export function createProgramService({ files, planProgram, priorKnowledge }) {
           current_knowledge: currentKnowledge,
           time_budget_minutes: budget,
           deadline,
+          duration_days: duration,
           status: 'active',
           priority,
           roadmap: plan.roadmap,
@@ -308,10 +336,29 @@ export function createProgramService({ files, planProgram, priorKnowledge }) {
       const result = [];
       for (const summary of active) {
         const state = await readJson(stateFile(files, summary.id));
-        const tasks = state.daily_tasks.filter(task => task.status === 'pending');
-        if (tasks.length) result.push({ id: state.id, title: state.title, priority: state.priority, tasks });
+        const pending = learningState(state).daily_tasks.filter(task => task.status === 'pending');
+        const day = pending.length ? Math.min(...pending.map(task => task.day_number)) : null;
+        const tasks = day == null ? [] : pending.filter(task => task.day_number === day);
+        if (tasks.length) result.push({ id: state.id, title: state.title, priority: state.priority, day_number: day, tasks });
       }
       return result;
+    },
+
+    async day(reference, dayNumber) {
+      const state = await readProgram(reference);
+      const day = Number(dayNumber);
+      if (!Number.isInteger(day) || day < 1 || (state.duration_days && day > state.duration_days)) throw new Error('Day number is outside this program.');
+      const tasks = state.daily_tasks.filter(task => task.day_number === day);
+      if (!tasks.length) throw new Error(`Day ${day} is not present in ${state.title}.`);
+      return { program: state, day_number: day, tasks: structuredClone(tasks) };
+    },
+
+    async progress(reference) {
+      const state = await readProgram(reference);
+      const completed = state.daily_tasks.filter(task => task.status === 'completed');
+      const pending = state.daily_tasks.filter(task => task.status === 'pending');
+      const currentDay = pending.length ? Math.min(...pending.map(task => task.day_number)) : null;
+      return { program: state, completed, pending, current_day: currentDay };
     },
 
     async task(reference, taskReference) {

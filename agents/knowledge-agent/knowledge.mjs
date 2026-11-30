@@ -38,12 +38,14 @@ async function main() {
       'chat --message TEXT',
       'profile',
       'profile:set --input FILE',
-      'program:create --goal TEXT --current-knowledge TEXT --minutes NUMBER [--deadline YYYY-MM-DD] [--priority 1-5]',
+      'program:create --goal TEXT --current-knowledge TEXT --minutes NUMBER [--days NUMBER] [--deadline YYYY-MM-DD] [--priority 1-5]',
       'program:list',
       'program:select --program ID_OR_TITLE',
       'program:status --program ID_OR_TITLE --status active|paused|completed|archived',
       'program:priority --program ID_OR_TITLE --priority 1-5',
       'agenda',
+      'day:start --program ID_OR_TITLE --day NUMBER',
+      'progress [--program ID_OR_TITLE]',
       'research --program ID_OR_TITLE --query TEXT [--mode quick|standard|deep] [--refresh]',
       'source --program ID_OR_TITLE --source SOURCE_ID',
       'ask --program ID_OR_TITLE --message TEXT [--task TASK] [--source SOURCE_ID[,SOURCE_ID]]',
@@ -65,7 +67,7 @@ async function main() {
     ] });
   }
 
-  const needsProvider = ['chat', 'program:create', 'research', 'ask', 'assess', 'notes:consolidate', 'program:complete', 'agenda:today', 'automation:tick', 'day:close'].includes(command)
+  const needsProvider = ['chat', 'program:create', 'day:start', 'research', 'ask', 'assess', 'notes:consolidate', 'program:complete', 'agenda:today', 'automation:tick', 'day:close'].includes(command)
     || (command === 'program:status' && argument('--status') === 'completed');
   if (needsProvider) requireCodexLogin();
   const agent = await createKnowledgeAgent({ agentDir, memoryDir, provider: needsProvider ? createCodexProvider({ agentDir }) : { async generate() { return ''; } } });
@@ -77,6 +79,7 @@ async function main() {
       goal: argument('--goal'),
       current_knowledge: argument('--current-knowledge'),
       time_budget_minutes: argument('--minutes'),
+      duration_days: argument('--days'),
       deadline: argument('--deadline'),
       priority: argument('--priority')
     }));
@@ -86,6 +89,8 @@ async function main() {
   if (command === 'program:status') return output(await agent.setProgramStatus(argument('--program'), argument('--status')));
   if (command === 'program:priority') return output(await agent.setProgramPriority(argument('--program'), argument('--priority')));
   if (command === 'agenda') return output(await agent.getAgenda());
+  if (command === 'day:start') return output(await agent.startDay(argument('--day'), argument('--program')));
+  if (command === 'progress') return output(await agent.getProgress(argument('--program')));
   if (command === 'research') return output(await agent.research({ program: argument('--program'), query: argument('--query'), mode: argument('--mode') || 'standard', refresh: process.argv.includes('--refresh') }));
   if (command === 'source') return output(await agent.getSource(argument('--program'), argument('--source')));
   if (command === 'ask') return output(await agent.ask({ program: argument('--program'), question: await inputText(), task: argument('--task'), sources: (argument('--source') || '').split(',').map(item => item.trim()).filter(Boolean) }));

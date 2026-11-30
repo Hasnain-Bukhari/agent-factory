@@ -73,6 +73,32 @@ function cleanAssessment(result) {
   };
 }
 
+function cleanDailyLesson(result, evidence) {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('Daily lesson provider returned an invalid result.');
+  const sources = new Map(evidence.map(item => [item.source.id, item.source]));
+  const sourceClaims = (Array.isArray(result.source_claims) ? result.source_claims : []).map((item, index) => {
+    const source = sources.get(item?.source_id);
+    if (!source) throw new Error(`Daily lesson cited a source that was not supplied: ${item?.source_id}`);
+    const locator = requiredText(item.locator, `source_claims[${index}].locator`);
+    const reviewedLocations = new Set((source.sections || []).flatMap(section => [section.label.toLowerCase(), section.locator.toLowerCase()]));
+    if (!reviewedLocations.has(locator.toLowerCase())) throw new Error(`Daily lesson cited an unreviewed location: ${locator}`);
+    return { claim: requiredText(item.claim, `source_claims[${index}].claim`), source_id: source.id, locator };
+  });
+  const strings = (value, name, max) => {
+    if (!Array.isArray(value) || !value.length) throw new Error(`Daily lesson must include ${name}.`);
+    return value.slice(0, max).map((item, index) => requiredText(item, `${name}[${index}]`));
+  };
+  if (!Array.isArray(result.concepts) || !result.concepts.length) throw new Error('Daily lesson must include concepts.');
+  return {
+    overview: requiredText(result.overview, 'overview'),
+    concepts: result.concepts.slice(0, 12).map((item, index) => ({ title: requiredText(item?.title, `concepts[${index}].title`), explanation: requiredText(item?.explanation, `concepts[${index}].explanation`) })),
+    examples: strings(result.examples, 'examples', 8),
+    exercises: strings(result.exercises, 'exercises', 8),
+    understanding_check: strings(result.understanding_check, 'understanding_check', 8),
+    source_claims: sourceClaims
+  };
+}
+
 function formatTutor(result) {
   const lines = [];
   if (result.source_claims.length) {
@@ -83,6 +109,18 @@ function formatTutor(result) {
   if (result.examples.length) lines.push('Examples:', ...result.examples.map(item => `- ${item}`));
   if (result.exercise) lines.push('Try this:', result.exercise);
   if (result.unresolved_question) lines.push('Still open:', result.unresolved_question);
+  return lines.join('\n');
+}
+
+function formatDailyLesson(day, result, evidence) {
+  const lines = [`Day ${day.day_number}: ${day.program.title}`, '', 'Today’s objectives:'];
+  for (const task of day.tasks) lines.push(`- ${task.title}: ${task.objective} (${task.estimated_minutes} minutes)`);
+  lines.push('', 'Lesson:', result.overview);
+  for (const concept of result.concepts) lines.push('', concept.title, concept.explanation);
+  lines.push('', 'Examples:', ...result.examples.map(item => `- ${item}`), '', 'Practice:', ...result.exercises.map(item => `- ${item}`), '', 'Check your understanding:', ...result.understanding_check.map(item => `- ${item}`));
+  if (result.source_claims.length) lines.push('', 'From reviewed material:', ...result.source_claims.map(item => `- ${item.claim} [${item.source_id} — ${item.locator}]`));
+  if (evidence.length) lines.push('', 'Reviewed resources:', ...evidence.map(item => `- ${item.source.title}: ${item.source.final_url || item.source.canonical_url}`));
+  lines.push('', 'When you finish, tell me what you completed, what you understood, and where you struggled. I will not mark anything complete without your input.');
   return lines.join('\n');
 }
 
@@ -143,5 +181,25 @@ export function createTutoringService({ files, programs, research, provider, pro
     return { ...result, record: saved.record, task };
   }
 
-  return { ask, assess, recentEvents: reference => programs.read(reference).then(program => recentEvents(files, program.id)) };
+  async function startDay({ program: reference, day: dayNumber, instructions }) {
+    if (!provider?.buildDailyLesson) throw new Error('The configured provider does not support daily lessons.');
+    const day = await programs.day(reference, dayNumber);
+    const evidence = await research.reviewedEvidence(day.program.id, { question: day.tasks.map(task => `${task.title}: ${task.objective}`).join('\n') });
+    const result = cleanDailyLesson(await provider.buildDailyLesson({
+      instructions,
+      context: {
+        learner: await profile(),
+        program: { id: day.program.id, title: day.program.title, goal: day.program.goal, current_knowledge: day.program.current_knowledge },
+        day_number: day.day_number,
+        tasks: day.tasks,
+        evidence
+      }
+    }), evidence);
+    const response = formatDailyLesson(day, result, evidence);
+    const timestamp = now();
+    await appendJsonl(sessionFile(files, day.program.id, timestamp), { type: 'daily_lesson', role: 'assistant', content: response, day_number: day.day_number, task_ids: day.tasks.map(task => task.id), source_ids: evidence.map(item => item.source.id), at: timestamp.toISOString() });
+    return { response, result, day_number: day.day_number, task_ids: day.tasks.map(task => task.id), source_ids: evidence.map(item => item.source.id) };
+  }
+
+  return { ask, assess, startDay, recentEvents: reference => programs.read(reference).then(program => recentEvents(files, program.id)) };
 }

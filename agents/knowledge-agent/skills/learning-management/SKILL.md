@@ -14,6 +14,8 @@ Use this skill only to select, prioritize, pause, resume, complete, archive, or 
 3. Keep every program's roadmap, tasks, progress, and status isolated in its own state.
 4. Include only active programs in a combined agenda, ordered by priority. Paused, completed, and archived programs retain state but receive no agenda work.
 5. Load only the selected program when a discussion needs program context.
+6. For a day-based program, expose only the earliest day with pending work in the morning agenda. Do not advance to a later day until the learner explicitly completes or reopens tasks.
+7. A progress response must distinguish completed tasks, pending tasks, and demonstrated understanding. End by asking the learner what they completed, understood, struggled with, or want adjusted; never treat a progress question as evidence of completion.
 
 ## Quality and failure behavior
 

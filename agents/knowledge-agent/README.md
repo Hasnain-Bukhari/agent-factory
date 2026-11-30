@@ -9,13 +9,14 @@ Its `AGENT.md` policy and selectively loaded local skills follow the repository 
 ## Features
 
 - Owner-configurable conversational agent name, stored independently from the learner's name.
-- Subject-independent programs with goals, priorities, roadmaps, milestones, and daily tasks
+- Subject-independent programs with goals, priorities, roadmaps, milestones, and explicit numbered days
 - Multiple active programs with isolated context and combined agenda planning
 - Quick, standard, and deep research with retrieval and safety validation
 - Tutoring grounded in reviewed source locations
 - Separate task-completion, demonstrated-understanding, and open-question state
 - Dated Markdown notes, final summaries, and selective historical-memory search
 - Timezone-aware daily agendas and evening check-ins
+- Full daily lesson material on demand, plus progress reports that ask for learner input
 - Private Telegram and WhatsApp Personal Agent transports
 - JSON, JSONL, and Markdown persistence without a database
 
@@ -82,10 +83,21 @@ npm run chat -- --message "Help me plan a program for distributed systems"
 node knowledge.mjs program:create \
   --goal "Learn distributed systems" \
   --current-knowledge "Comfortable with backend development" \
-  --minutes 45
+  --minutes 45 \
+  --days 3
 node knowledge.mjs program:list
 node knowledge.mjs agenda
 ```
+
+In Telegram, WhatsApp, or `chat`, a fixed-duration plan can be created and used without code:
+
+```text
+/plan 3 | Learn MCP | Beginner | 60
+start day 1
+progress
+```
+
+The plan response shows all requested days immediately. The morning agenda keeps unfinished work on the earliest pending day. Starting a day returns its complete lesson, examples, practice, understanding check, and any available reviewed resources. Progress reports only recorded completion and understanding evidence, then asks what the learner completed, understood, struggled with, or wants adjusted.
 
 List every CLI command with:
 

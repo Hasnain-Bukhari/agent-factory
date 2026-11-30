@@ -80,6 +80,8 @@ Complete one milestone at a time. Each milestone must work before moving to the 
 
 **Actual progress (2026-11-29):** Added subject-independent learning-architect and learning-management skills, a native JSON program registry with isolated per-program state, validated structured planning through ephemeral read-only Codex CLI runs, selected-program context, lifecycle and priority controls, natural unambiguous switching, combined active-program agendas, and matching CLI commands. Synthetic tests verify arbitrary parallel programs, restart persistence and isolation, missing-input handling, collision-safe IDs, priority ordering, lifecycle preservation, ambiguous selection, and structured-provider safety. Live plan generation was verified; credentialed channel command delivery remains pending.
 
+**Planning refinement (2026-11-30):** Fixed-duration requests now persist and display every numbered day up front. Morning agendas remain on the earliest unfinished day; starting a day returns its complete lesson, examples, practice, understanding check, and available reviewed resources. Progress reports separate recorded completion from demonstrated understanding and explicitly request learner input before state changes.
+
 ### M3 — Deep research and source intelligence
 
 - [x] Implement deep-research and content-intelligence skills.
