@@ -118,11 +118,17 @@ function createBudget(store, data) {
   const record = { ...metadata(), month, category, limit_minor: money.amount_minor, currency: money.currency };
   store.budgets.push(record); return record;
 }
+function normalizeInvestmentAction(value) {
+  const action = String(value || '').trim().toLowerCase();
+  return action === 'buy' ? 'purchase' : action;
+}
+
 function recordInvestment(store, data) {
   const allowed = ['contribution', 'purchase', 'sale', 'withdrawal', 'dividend', 'valuation', 'target'];
-  if (!allowed.includes(data.action)) throw new Error(`Investment action must be one of: ${allowed.join(', ')}.`);
+  const action = normalizeInvestmentAction(data.action);
+  if (!allowed.includes(action)) throw new Error(`Investment action must be one of: ${allowed.join(', ')}.`);
   const money = positiveAmount(data, store.preferences.currency);
-  const record = { ...metadata(), ...money, date: dateOnly(data.date), action: data.action, asset: required(data.asset, 'Investment asset'), quantity: data.quantity == null ? null : String(data.quantity), notes: data.notes || '' };
+  const record = { ...metadata(), ...money, date: dateOnly(data.date), action, asset: required(data.asset, 'Investment asset'), quantity: data.quantity == null ? null : String(data.quantity), notes: data.notes || '' };
   store.investments.push(record); return record;
 }
 
@@ -159,7 +165,7 @@ function createSchedule(store, data) {
   if (!Number.isInteger(day) || day < 1 || day > 31) throw new Error('Schedule day must be between 1 and 31.');
   const yearlyMonth = frequency === 'yearly' ? Number(data.yearly_month || startDate.slice(5, 7)) : null;
   if (yearlyMonth != null && (!Number.isInteger(yearlyMonth) || yearlyMonth < 1 || yearlyMonth > 12)) throw new Error('Yearly schedule month must be between 1 and 12.');
-  const investmentAction = recordType === 'investment' ? String(data.investment_action || 'contribution') : null;
+  const investmentAction = recordType === 'investment' ? normalizeInvestmentAction(data.investment_action || 'contribution') : null;
   if (recordType === 'investment' && !['contribution', 'purchase', 'sale', 'withdrawal', 'dividend'].includes(investmentAction)) throw new Error('Recurring investment action must be contribution, purchase, sale, withdrawal, or dividend.');
   const record = {
     ...metadata(), name: required(data.name || data.source || data.description || data.asset, 'Schedule name'), record_type: recordType,

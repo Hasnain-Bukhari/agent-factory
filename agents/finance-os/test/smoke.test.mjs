@@ -288,6 +288,22 @@ test('Telegram creates and cancels a conversational schedule by ID prefix', asyn
   assert.match(summary.reply, /Monthly salary · cancelled/);
 });
 
+test('Telegram normalizes model buy wording for a recurring mutual-fund investment', async t => {
+  const { dataDir, keys } = await fixture(t);
+  const today = new Date().toISOString().slice(0, 10);
+  const result = await handleTelegramUpdate({ update_id: 143, message: { text: 'Every month on 1st date i invest in mutual funds 8000 thb every month', from: { id: 42 }, chat: { id: 42, type: 'private' } } }, {
+    authorizedUserId: 42, dataDir, keys,
+    interpret: async () => ({ action: 'create_schedule', schedule_record_type: 'investment', schedule_name: 'Mutual funds', amount: '8000', currency: 'THB', frequency: 'monthly', day: 1, start_date: today, end_date: null, amount_mode: 'fixed', investment_action: 'buy', asset: 'mutual funds', notification_channels: null, notes: null, reply: 'Schedule created.' })
+  });
+  const store = await readStore(dataDir, keys);
+  assert.match(result.reply, /Schedule created/);
+  assert.equal(store.schedules.length, 1);
+  assert.equal(store.schedules[0].record_type, 'investment');
+  assert.equal(store.schedules[0].investment_action, 'purchase');
+  assert.equal(store.schedules[0].amount_minor, '800000');
+  assert.deepEqual(store.schedules[0].notification_channels, ['telegram']);
+});
+
 test('month summaries filter records and Telegram presents a readable expense chart', async t => {
   const { dataDir, keys } = await fixture(t);
   await save(dataDir, keys, { type: 'record_expense', data: { amount: '1200', date: '2026-11-02', description: 'Groceries', category: 'groceries' } });

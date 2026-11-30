@@ -17,7 +17,7 @@
     "goal_name": { "type": ["string", "null"] },
     "target_date": { "type": ["string", "null"] },
     "month": { "type": ["string", "null"] },
-    "investment_action": { "type": ["string", "null"] },
+    "investment_action": { "type": ["string", "null"], "enum": ["contribution", "purchase", "sale", "withdrawal", "dividend", "valuation", "target", null] },
     "asset": { "type": ["string", "null"] },
     "schedule_id": { "type": ["string", "null"] },
     "schedule_name": { "type": ["string", "null"] },
