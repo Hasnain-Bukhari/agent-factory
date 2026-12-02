@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/campaign-audit-event.schema.json",
+  "title": "Interview Preparation Campaign Audit Event",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "action", "target_type", "target_id", "occurred_at", "details"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^audit_[0-9a-f-]{36}$" },
+    "action": { "enum": ["campaign.created", "campaign.links_updated", "campaign.transitioned"] },
+    "target_type": { "const": "campaign" },
+    "target_id": { "type": "string", "pattern": "^campaign_[0-9a-f-]{36}$" },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "details": { "type": "object" }
+  }
+}

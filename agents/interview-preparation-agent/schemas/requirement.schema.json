@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/requirement.schema.json",
+  "title": "Interview Preparation Requirement",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "original_text", "normalization", "scope", "source", "confidence", "freshness", "competency_ids", "uncertainty", "status", "correction", "created_at", "updated_at"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^requirement_[0-9a-f-]{36}$" },
+    "original_text": { "type": "string", "minLength": 1, "maxLength": 10000 },
+    "normalization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "method", "rationale", "normalized_at"],
+      "properties": {
+        "key": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "maxLength": 160 },
+        "method": { "enum": ["owner_supplied", "deterministic_exact", "packet_supplied"] },
+        "rationale": { "type": ["string", "null"], "maxLength": 2000 },
+        "normalized_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["company", "role", "level", "stage"],
+      "properties": {
+        "company": { "type": ["string", "null"], "maxLength": 300 },
+        "role": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "level": { "type": ["string", "null"], "maxLength": 200 },
+        "stage": { "type": ["string", "null"], "maxLength": 300 }
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "title", "publisher", "locator", "retrieved_at"],
+      "properties": {
+        "kind": { "enum": ["owner", "job_posting", "recruiter", "interviewer", "public_reference", "import_packet"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "publisher": { "type": ["string", "null"], "maxLength": 300 },
+        "locator": { "type": ["string", "null"], "maxLength": 2000 },
+        "retrieved_at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+    "confidence": { "enum": ["low", "medium", "high"] },
+    "freshness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["observed_at", "expires_at"],
+      "properties": {
+        "observed_at": { "type": "string", "format": "date-time" },
+        "expires_at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+    "competency_ids": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^competency_[0-9a-f-]{36}$" }
+    },
+    "uncertainty": { "type": ["string", "null"], "maxLength": 2000 },
+    "status": { "enum": ["active", "corrected", "removed"] },
+    "correction": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["reason", "replaced_by_requirement_id", "changed_at"],
+          "properties": {
+            "reason": { "type": "string", "minLength": 1, "maxLength": 2000 },
+            "replaced_by_requirement_id": { "type": ["string", "null"], "pattern": "^requirement_[0-9a-f-]{36}$" },
+            "changed_at": { "type": "string", "format": "date-time" }
+          }
+        }
+      ]
+    },
+    "created_at": { "type": "string", "format": "date-time" },
+    "updated_at": { "type": "string", "format": "date-time" }
+  }
+}

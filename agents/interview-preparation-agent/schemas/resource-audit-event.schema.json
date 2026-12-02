@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/resource-audit-event.schema.json",
+  "title": "Resource Audit Event",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "action", "target_type", "target_id", "occurred_at", "details"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^audit_[0-9a-f-]{36}$" },
+    "action": { "enum": ["resource.approved", "resource.refreshed", "resource.refresh_failed"] },
+    "target_type": { "const": "resource" },
+    "target_id": { "type": "string", "pattern": "^resource_[0-9a-f-]{36}$" },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "details": { "type": "object" }
+  }
+}

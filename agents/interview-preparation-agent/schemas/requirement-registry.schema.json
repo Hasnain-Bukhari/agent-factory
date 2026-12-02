@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/requirement-registry.schema.json",
+  "title": "Interview Preparation Requirement Registry",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "requirements", "conflicts", "imports", "updated_at"],
+  "properties": {
+    "version": { "const": 2 },
+    "requirements": { "type": "array", "items": { "$ref": "requirement.schema.json" } },
+    "conflicts": { "type": "array", "items": { "$ref": "requirement-conflict.schema.json" } },
+    "imports": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["packet", "bindings", "digest", "imported_at", "local_requirement_ids", "mapping"],
+        "properties": {
+          "packet": { "$ref": "interview-requirements.schema.json" },
+          "bindings": { "$ref": "interview-requirement-bindings.schema.json" },
+          "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "imported_at": { "type": "string", "format": "date-time" },
+          "local_requirement_ids": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "type": "string", "pattern": "^requirement_[0-9a-f-]{36}$" }
+          },
+          "mapping": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["packet_requirement_id", "local_requirement_id", "competency_ids"],
+              "properties": {
+                "packet_requirement_id": { "type": "string", "pattern": "^packet_requirement_[0-9a-f-]{36}$" },
+                "local_requirement_id": { "type": "string", "pattern": "^requirement_[0-9a-f-]{36}$" },
+                "competency_ids": {
+                  "type": "array",
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "items": { "type": "string", "pattern": "^competency_[0-9a-f-]{36}$" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "updated_at": { "type": "string", "format": "date-time" }
+  }
+}

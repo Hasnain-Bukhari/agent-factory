@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/competency-evidence.schema.json",
+  "title": "Interview Preparation Competency Evidence",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "competency_id",
+    "evidence_type",
+    "statement",
+    "source",
+    "confidence",
+    "uncertainty",
+    "observed_at",
+    "expires_at",
+    "recorded_at",
+    "status",
+    "correction"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^evidence_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "competency_id": {
+      "type": "string",
+      "pattern": "^competency_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "evidence_type": {
+      "enum": [
+        "prior_experience",
+        "self_assessment",
+        "completed_study",
+        "practice_result",
+        "mock_performance",
+        "actual_interview_feedback"
+      ]
+    },
+    "statement": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4000
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "label", "reference_id"],
+      "properties": {
+        "kind": {
+          "enum": ["owner", "practice", "mock", "interview", "import"]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "reference_id": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 256
+        }
+      }
+    },
+    "confidence": {
+      "enum": ["low", "medium", "high"]
+    },
+    "uncertainty": {
+      "type": ["string", "null"],
+      "maxLength": 2000
+    },
+    "observed_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "expires_at": {
+      "type": ["string", "null"],
+      "format": "date-time"
+    },
+    "recorded_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "status": {
+      "enum": ["active", "corrected", "removed"]
+    },
+    "correction": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["reason", "replaced_by_evidence_id", "changed_at"],
+      "properties": {
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "replaced_by_evidence_id": {
+          "type": ["string", "null"],
+          "pattern": "^evidence_[0-9a-f-]{36}$"
+        },
+        "changed_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "evidence_type": { "const": "practice_result" } }, "required": ["evidence_type"] },
+      "then": { "properties": { "source": { "properties": { "kind": { "const": "practice" }, "reference_id": { "type": "string", "minLength": 1 } } } } }
+    },
+    {
+      "if": { "properties": { "evidence_type": { "const": "mock_performance" } }, "required": ["evidence_type"] },
+      "then": { "properties": { "source": { "properties": { "kind": { "const": "mock" }, "reference_id": { "type": "string", "minLength": 1 } } } } }
+    },
+    {
+      "if": { "properties": { "evidence_type": { "const": "actual_interview_feedback" } }, "required": ["evidence_type"] },
+      "then": { "properties": { "source": { "properties": { "kind": { "const": "interview" }, "reference_id": { "type": "string", "minLength": 1 } } } } }
+    }
+  ]
+}

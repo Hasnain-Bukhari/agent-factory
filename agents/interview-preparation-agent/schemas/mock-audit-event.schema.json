@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/mock-audit-event.schema.json",
+  "title": "Mock Interview Audit Event",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "action", "target_type", "target_id", "occurred_at", "details"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^audit_" },
+    "action": { "enum": ["rubric.created", "mock.started", "mock.turn_appended", "mock.completed"] },
+    "target_type": { "enum": ["rubric", "mock_session", "mock_turn"] },
+    "target_id": { "type": "string" },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "details": { "type": "object" }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/requirement-conflict.schema.json",
+  "title": "Interview Preparation Requirement Conflict",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "requirement_ids", "kind", "summary", "uncertainty", "status", "resolution", "created_at", "updated_at"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^conflict_[0-9a-f-]{36}$" },
+    "requirement_ids": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 100,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^requirement_[0-9a-f-]{36}$" }
+    },
+    "kind": { "enum": ["scope_mismatch", "wording_tension", "priority_tension", "source_disagreement"] },
+    "summary": { "type": "string", "minLength": 1, "maxLength": 4000 },
+    "uncertainty": { "type": ["string", "null"], "maxLength": 2000 },
+    "status": { "enum": ["open", "resolved"] },
+    "resolution": { "type": ["string", "null"], "maxLength": 4000 },
+    "created_at": { "type": "string", "format": "date-time" },
+    "updated_at": { "type": "string", "format": "date-time" }
+  }
+}

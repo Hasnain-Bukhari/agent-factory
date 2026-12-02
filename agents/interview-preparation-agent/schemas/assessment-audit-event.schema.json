@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/assessment-audit-event.schema.json",
+  "title": "Assessment Audit Event",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "action", "target_type", "target_id", "occurred_at", "details"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^audit_" },
+    "action": { "const": "assessment.approved" },
+    "target_type": { "const": "assessment" },
+    "target_id": { "type": "string", "pattern": "^assessment_" },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "details": {
+      "type": "object", "additionalProperties": false, "required": ["source_type", "session_id", "weighted_score"],
+      "properties": {
+        "source_type": { "enum": ["diagnostic", "mock"] },
+        "session_id": { "type": "string", "pattern": "^(session|mock-session)_" },
+        "weighted_score": { "type": ["number", "null"], "minimum": 1, "maximum": 5 }
+      }
+    }
+  }
+}

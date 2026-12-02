@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/assessment-evidence-registry.schema.json",
+  "title": "Assessment Evidence Projection Registry",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "records", "updated_at"],
+  "properties": {
+    "version": { "const": 1 },
+    "records": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["proposal", "status", "approved_at"],
+        "properties": {
+          "proposal": { "$ref": "assessment-evidence-proposal.schema.json" },
+          "status": { "const": "approved" },
+          "approved_at": { "type": "string", "format": "date-time" }
+        }
+      }
+    },
+    "updated_at": { "type": "string", "format": "date-time" }
+  }
+}

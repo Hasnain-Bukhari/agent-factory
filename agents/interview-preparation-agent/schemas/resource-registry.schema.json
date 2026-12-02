@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/resource-registry.schema.json",
+  "title": "Preparation Resource Registry",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "resources", "updated_at"],
+  "properties": {
+    "version": { "const": 1 },
+    "resources": { "type": "array", "items": { "$ref": "resource.schema.json" } },
+    "updated_at": { "type": "string", "format": "date-time" }
+  }
+}

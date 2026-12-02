@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/task-progress-event.schema.json",
+  "title": "Task Progress Event",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "idempotency_key", "plan_id", "task_id", "status", "remaining_minutes", "note", "occurred_at"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^progress_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" },
+    "idempotency_key": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$" },
+    "plan_id": { "type": "string", "pattern": "^plan_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" },
+    "task_id": { "type": "string", "pattern": "^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" },
+    "status": { "enum": ["in_progress", "completed", "deferred", "reopened"] },
+    "remaining_minutes": { "type": "integer", "minimum": 0, "maximum": 100000 },
+    "note": { "type": "string", "minLength": 1, "maxLength": 2000 },
+    "occurred_at": { "type": "string", "format": "date-time" }
+  }
+}

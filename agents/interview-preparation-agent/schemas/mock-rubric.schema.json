@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/mock-rubric.schema.json",
+  "title": "Mock Interview Rubric",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "idempotency_key", "name", "modules", "scale", "dimensions", "created_at"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^rubric_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" },
+    "idempotency_key": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$" },
+    "name": { "type": "string", "minLength": 1, "maxLength": 300 },
+    "modules": {
+      "type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true,
+      "items": { "enum": ["coding-and-dsa", "system-design", "backend-engineering", "distributed-systems", "cloud-and-platform", "ai-and-agentic-engineering", "behavioral-and-leadership", "languages-and-frameworks"] }
+    },
+    "scale": {
+      "type": "object", "additionalProperties": false, "required": ["minimum", "maximum", "anchors"],
+      "properties": {
+        "minimum": { "const": 1 }, "maximum": { "const": 5 },
+        "anchors": {
+          "type": "array", "minItems": 5, "maxItems": 5,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["score", "label"],
+            "properties": { "score": { "type": "integer", "minimum": 1, "maximum": 5 }, "label": { "type": "string", "minLength": 1, "maxLength": 500 } }
+          }
+        }
+      }
+    },
+    "dimensions": {
+      "type": "array", "minItems": 1, "maxItems": 20,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["key", "label", "description", "weight", "observable_signals"],
+        "properties": {
+          "key": { "type": "string", "pattern": "^[a-z0-9]+(?:_[a-z0-9]+)*$", "maxLength": 100 },
+          "label": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "description": { "type": "string", "minLength": 1, "maxLength": 2000 },
+          "weight": { "type": "integer", "minimum": 1, "maximum": 100 },
+          "observable_signals": { "type": "array", "minItems": 1, "maxItems": 20, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 1000 } }
+        }
+      }
+    },
+    "created_at": { "type": "string", "format": "date-time" }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/requirement-audit-event.schema.json",
+  "title": "Interview Preparation Requirement Audit Event",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "action", "target_type", "target_id", "occurred_at", "details"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^audit_[0-9a-f-]{36}$" },
+    "action": { "enum": ["requirement.added", "requirement.corrected", "requirement.removed", "conflict.created", "conflict.resolved", "requirements.packet_imported"] },
+    "target_type": { "enum": ["requirement", "conflict", "packet"] },
+    "target_id": { "type": "string", "pattern": "^(requirement|conflict|packet)_[0-9a-f-]{36}$" },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "details": { "type": "object" }
+  }
+}

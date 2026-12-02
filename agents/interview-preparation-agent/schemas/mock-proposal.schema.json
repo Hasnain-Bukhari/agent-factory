@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/mock-proposal.schema.json",
+  "title": "Mock Interview Proposal",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "title", "mode", "role", "seniority", "company", "stage", "realism", "duration_minutes", "campaign_ids", "competency_ids", "questions", "interviewer_behavior", "rubric_id", "rubric_created_at", "competency_snapshot", "exercise_snapshot", "created_at"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "id": { "type": "string", "pattern": "^mock_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+    "mode": { "enum": ["one_question", "full_session"] },
+    "role": { "type": "string", "minLength": 1, "maxLength": 300 },
+    "seniority": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "company": { "type": ["string", "null"], "minLength": 1, "maxLength": 300 },
+    "stage": { "type": "string", "minLength": 1, "maxLength": 300 },
+    "realism": { "enum": ["coached", "standard", "high_pressure"] },
+    "duration_minutes": { "type": "integer", "minimum": 1, "maximum": 480 },
+    "campaign_ids": { "type": "array", "minItems": 1, "maxItems": 100, "uniqueItems": true, "items": { "type": "string", "pattern": "^campaign_" } },
+    "competency_ids": { "type": "array", "minItems": 1, "maxItems": 100, "uniqueItems": true, "items": { "type": "string", "pattern": "^competency_" } },
+    "questions": {
+      "type": "array", "minItems": 1, "maxItems": 20,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["id", "sequence", "exercise_id", "interviewer_prompt", "follow_up_prompts"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^mock-question_" }, "sequence": { "type": "integer", "minimum": 1, "maximum": 20 },
+          "exercise_id": { "type": "string", "pattern": "^exercise_" },
+          "interviewer_prompt": { "type": "string", "minLength": 1, "maxLength": 20000 },
+          "follow_up_prompts": { "type": "array", "maxItems": 10, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 5000 } }
+        }
+      }
+    },
+    "interviewer_behavior": {
+      "type": "object", "additionalProperties": false, "required": ["tone", "pacing", "follow_up_policy", "clarification_policy", "hint_policy"],
+      "properties": {
+        "tone": { "type": "string", "minLength": 1, "maxLength": 500 }, "pacing": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "follow_up_policy": { "type": "string", "minLength": 1, "maxLength": 1000 }, "clarification_policy": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "hint_policy": { "type": "string", "minLength": 1, "maxLength": 1000 }
+      }
+    },
+    "rubric_id": { "type": "string", "pattern": "^rubric_" },
+    "rubric_created_at": { "type": "string", "format": "date-time" },
+    "competency_snapshot": {
+      "type": "array", "minItems": 1, "maxItems": 100,
+      "items": { "type": "object", "additionalProperties": false, "required": ["competency_id", "updated_at"], "properties": { "competency_id": { "type": "string", "pattern": "^competency_" }, "updated_at": { "type": "string", "format": "date-time" } } }
+    },
+    "exercise_snapshot": {
+      "type": "array", "minItems": 1, "maxItems": 20,
+      "items": { "type": "object", "additionalProperties": false, "required": ["exercise_id", "created_at"], "properties": { "exercise_id": { "type": "string", "pattern": "^exercise_" }, "created_at": { "type": "string", "format": "date-time" } } }
+    },
+    "created_at": { "type": "string", "format": "date-time" }
+  }
+}

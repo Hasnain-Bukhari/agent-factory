@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/mock-registry.schema.json",
+  "title": "Mock Interview Registry",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "rubrics", "sessions", "updated_at"],
+  "properties": {
+    "version": { "const": 1 },
+    "rubrics": { "type": "array", "items": { "$ref": "mock-rubric.schema.json" } },
+    "sessions": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "proposal", "rubric_snapshot", "status", "started_at", "completed_at", "turns"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^mock-session_" },
+          "proposal": { "$ref": "mock-proposal.schema.json" },
+          "rubric_snapshot": { "$ref": "mock-rubric.schema.json" },
+          "status": { "enum": ["active", "completed"] },
+          "started_at": { "type": "string", "format": "date-time" },
+          "completed_at": { "type": ["string", "null"], "format": "date-time" },
+          "turns": {
+            "type": "array",
+            "items": {
+              "type": "object", "additionalProperties": false, "required": ["id", "idempotency_key", "speaker", "question_id", "content", "occurred_at"],
+              "properties": {
+                "id": { "type": "string", "pattern": "^mock-turn_" }, "idempotency_key": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$" },
+                "speaker": { "enum": ["interviewer", "candidate"] }, "question_id": { "type": "string", "pattern": "^mock-question_" },
+                "content": { "type": "string", "minLength": 1, "maxLength": 50000 }, "occurred_at": { "type": "string", "format": "date-time" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "updated_at": { "type": "string", "format": "date-time" }
+  }
+}
