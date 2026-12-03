@@ -12,6 +12,8 @@ Agent Factory contains independent, local personal agents. Each agent owns its i
 
 Use the linked guide for each agent's commands and optional channel setup. Interview Preparation Agent handles interview readiness; it does not search for jobs or submit applications.
 
+[Job Search Agent](agents/job-search-agent/ROADMAP.md) is planned but has no runnable implementation yet. Its roadmap defines the work still to be built.
+
 ## Run locally
 
 The agents require macOS, Node.js 22 or later, and a signed-in Codex CLI for model-backed features. The default provider uses the existing ChatGPT/Codex login; no OpenAI API key is required. Telegram and WhatsApp are optional and require separate account setup.
@@ -36,10 +38,11 @@ agent-factory/
 └── agents/
     ├── finance-os/           # Finance OS product boundary
     ├── knowledge-agent/      # Knowledge Agent product boundary
-    └── interview-preparation-agent/
+    ├── interview-preparation-agent/
+    └── job-search-agent/     # Planned agent roadmap
 ```
 
-Each agent directory contains its own `AGENT.md`, `AGENTS.md`, user guide, entry point, source, and synthetic tests. Private runtime data stays in its ignored memory namespace or, for Finance OS, its documented application-support location. Channel and encryption credentials stay in macOS Keychain.
+Each runnable agent directory contains its own `AGENT.md`, `AGENTS.md`, user guide, entry point, source, and synthetic tests. Private runtime data stays in its ignored memory namespace or, for Finance OS, its documented application-support location. Channel and encryption credentials stay in macOS Keychain.
 
 ## Safety and development
 
