@@ -55,7 +55,7 @@ async function fixture(t) {
       idempotency_key: `synthetic-mock-exercise-${index}`, title: `Synthetic ${competency.module} question`, module: competency.module,
       format: index === 0 ? 'design' : 'behavioral', difficulty: 'intermediate', prompt: `Synthetic prompt ${index}.`,
       constraints: [], expected_minutes: 20, campaign_ids: [campaign.id], requirement_ids: [requirements[index].id],
-      competency_ids: [competency.id], source: { kind: 'synthetic_fixture', label: 'M4-B synthetic fixture' }
+      competency_ids: [competency.id], source: { kind: 'synthetic_fixture', label: 'Mock synthetic fixture' }
     }, { at: `2026-12-02T05:3${index}:00.000Z` })).exercise);
   }
   return { memoryDir, competencyFile, requirementFile, campaignFile, campaign, competencies, practiceFile, exercises, mockFile: await initializeMockRegistry(memoryDir) };

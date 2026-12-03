@@ -26,8 +26,8 @@ function envelope(channel, messageId, text, idempotencyKey = null) {
   };
 }
 
-test('M1 standalone foundation works across local, restart, failure, and optional channel modes', async t => {
-  const memoryDir = await mkdtemp(path.join(os.tmpdir(), 'interview-preparation-m1-smoke-'));
+test('standalone foundation works across local, restart, failure, and optional channel modes', async t => {
+  const memoryDir = await mkdtemp(path.join(os.tmpdir(), 'interview-preparation-identity-'));
   t.after(() => rm(memoryDir, { recursive: true, force: true }));
   const modelCalls = [];
   const provider = {
@@ -110,7 +110,7 @@ test('M1 standalone foundation works across local, restart, failure, and optiona
 });
 
 test('concurrent explicit cross-channel keys allow only one real identity mutation, including after restart', async t => {
-  const memoryDir = await mkdtemp(path.join(os.tmpdir(), 'interview-preparation-m7-channels-'));
+  const memoryDir = await mkdtemp(path.join(os.tmpdir(), 'interview-preparation-channels-'));
   t.after(() => rm(memoryDir, { recursive: true, force: true }));
   const provider = { async answerGeneralQuestion() { return 'Synthetic answer.'; } };
   const agent = await createInterviewPreparationAgent({ agentDir, memoryDir, provider });

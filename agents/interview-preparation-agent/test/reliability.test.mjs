@@ -83,7 +83,7 @@ async function fixture(t) {
       format: competency.module === 'system-design' ? 'design' : 'technical_discussion', difficulty: 'intermediate',
       prompt: `Provide a synthetic response for ${competency.name}.`, constraints: ['Use synthetic examples only.'],
       expected_minutes: 20, campaign_ids: [campaign.id], requirement_ids: [requirements[index].id],
-      competency_ids: [competency.id], source: { kind: 'synthetic_fixture', label: 'M6-A reliability fixture' }
+      competency_ids: [competency.id], source: { kind: 'synthetic_fixture', label: 'Reliability synthetic fixture' }
     }, { at: `2026-10-01T01:${20 + index}:00.000Z` })).exercise);
   }
   const resourceFile = await initializeResourceRegistry(memoryDir);

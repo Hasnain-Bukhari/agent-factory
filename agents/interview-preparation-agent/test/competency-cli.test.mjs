@@ -19,8 +19,8 @@ async function run(memoryDir, args) {
   return JSON.parse(result.stdout);
 }
 
-test('M2 mutation commands preserve evidence rules, confirmation, and audit history', async t => {
-  const memoryDir = await mkdtemp(path.join(os.tmpdir(), 'interview-preparation-m2-cli-'));
+test('competency commands preserve evidence rules, confirmation, and audit history', async t => {
+  const memoryDir = await mkdtemp(path.join(os.tmpdir(), 'interview-preparation-competency-cli-'));
   t.after(() => rm(memoryDir, { recursive: true, force: true }));
   await run(memoryDir, ['init']);
 

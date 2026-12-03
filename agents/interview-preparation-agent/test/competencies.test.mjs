@@ -98,7 +98,7 @@ function replacementInput(overrides = {}) {
   return replacement;
 }
 
-test('defines exactly the eight roadmap modules and six evidence categories', () => {
+test('defines exactly the eight supported modules and six evidence categories', () => {
   assert.equal(PREPARATION_MODULES.length, 8);
   assert.equal(new Set(PREPARATION_MODULES).size, 8);
   assert.deepEqual(EVIDENCE_TYPES, [

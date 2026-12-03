@@ -35,8 +35,8 @@ function input(competencyId, company, originalText) {
   };
 }
 
-test('M2 requirement commands keep shared and company-specific views traceable', async t => {
-  const memoryDir = await mkdtemp(path.join(os.tmpdir(), 'interview-preparation-m2-requirements-cli-'));
+test('requirement commands keep shared and company-specific views traceable', async t => {
+  const memoryDir = await mkdtemp(path.join(os.tmpdir(), 'interview-preparation-requirements-cli-'));
   t.after(() => rm(memoryDir, { recursive: true, force: true }));
   await run(memoryDir, ['init']);
   const competency = await run(memoryDir, ['competency:create', '--json', JSON.stringify({
