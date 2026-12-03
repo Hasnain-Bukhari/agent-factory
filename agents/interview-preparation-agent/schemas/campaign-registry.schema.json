@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/campaign-registry.schema.json",
+  "title": "Interview Preparation Campaign Registry",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "campaigns", "updated_at"],
+  "properties": {
+    "version": { "const": 1 },
+    "campaigns": { "type": "array", "items": { "$ref": "campaign.schema.json" } },
+    "updated_at": { "type": "string", "format": "date-time" }
+  }
+}

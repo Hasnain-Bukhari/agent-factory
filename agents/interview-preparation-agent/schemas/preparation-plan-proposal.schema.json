@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/preparation-plan-proposal.schema.json",
+  "title": "Preparation Plan Proposal",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "plan_id", "revision", "title", "campaign_ids", "planning_basis", "tasks", "created_at"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "id": { "type": "string", "pattern": "^proposal_[0-9a-f-]{36}$" },
+    "plan_id": { "type": "string", "pattern": "^plan_[0-9a-f-]{36}$" },
+    "revision": { "type": "integer", "minimum": 1 },
+    "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+    "campaign_ids": {
+      "type": "array", "minItems": 1, "maxItems": 50, "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^campaign_[0-9a-f-]{36}$" }
+    },
+    "planning_basis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "window_start", "window_end", "available_minutes", "interview_deadlines", "learning_preferences",
+        "assumptions", "unresolved_risks", "campaign_versions", "requirement_versions", "competency_versions"
+      ],
+      "properties": {
+        "window_start": { "type": "string", "format": "date-time" },
+        "window_end": { "type": "string", "format": "date-time" },
+        "available_minutes": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+        "interview_deadlines": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["campaign_id", "deadline", "authority", "source_note"],
+            "properties": {
+              "campaign_id": { "type": "string", "pattern": "^campaign_[0-9a-f-]{36}$" },
+              "deadline": { "type": ["string", "null"], "format": "date-time" },
+              "authority": { "enum": ["owner_confirmed", "sourced", "unknown"] },
+              "source_note": { "type": "string", "minLength": 1, "maxLength": 2000 }
+            }
+          }
+        },
+        "learning_preferences": { "type": "array", "maxItems": 50, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 1000 } },
+        "assumptions": { "type": "array", "maxItems": 100, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 2000 } },
+        "unresolved_risks": { "type": "array", "maxItems": 100, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 2000 } },
+        "campaign_versions": {
+          "type": "array", "items": {
+            "type": "object", "additionalProperties": false, "required": ["campaign_id", "updated_at"],
+            "properties": {
+              "campaign_id": { "type": "string", "pattern": "^campaign_[0-9a-f-]{36}$" },
+              "updated_at": { "type": "string", "format": "date-time" }
+            }
+          }
+        },
+        "requirement_versions": {
+          "type": "array", "items": {
+            "type": "object", "additionalProperties": false, "required": ["requirement_id", "updated_at"],
+            "properties": {
+              "requirement_id": { "type": "string", "pattern": "^requirement_[0-9a-f-]{36}$" },
+              "updated_at": { "type": "string", "format": "date-time" }
+            }
+          }
+        },
+        "competency_versions": {
+          "type": "array", "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["competency_id", "updated_at", "proficiency_level", "assessed_at", "basis_evidence_ids"],
+            "properties": {
+              "competency_id": { "type": "string", "pattern": "^competency_[0-9a-f-]{36}$" },
+              "updated_at": { "type": "string", "format": "date-time" },
+              "proficiency_level": { "enum": ["unassessed", "evidence_limited", "developing", "consistent", "strong"] },
+              "assessed_at": { "type": ["string", "null"], "format": "date-time" },
+              "basis_evidence_ids": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^evidence_[0-9a-f-]{36}$" } }
+            }
+          }
+        }
+      }
+    },
+    "tasks": { "type": "array", "minItems": 1, "maxItems": 1000, "items": { "$ref": "preparation-task.schema.json" } },
+    "created_at": { "type": "string", "format": "date-time" }
+  }
+}

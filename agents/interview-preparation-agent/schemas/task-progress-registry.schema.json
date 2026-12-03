@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/task-progress-registry.schema.json",
+  "title": "Task Progress Registry",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "events", "updated_at"],
+  "properties": {
+    "version": { "const": 1 },
+    "events": { "type": "array", "items": { "$ref": "task-progress-event.schema.json" } },
+    "updated_at": { "type": "string", "format": "date-time" }
+  }
+}

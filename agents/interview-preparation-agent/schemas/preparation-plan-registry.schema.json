@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/preparation-plan-registry.schema.json",
+  "title": "Preparation Plan Registry",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "plans", "updated_at"],
+  "properties": {
+    "version": { "const": 1 },
+    "plans": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["proposal", "status", "approved_at"],
+        "properties": {
+          "proposal": { "$ref": "preparation-plan-proposal.schema.json" },
+          "status": { "const": "approved" },
+          "approved_at": { "type": "string", "format": "date-time" }
+        }
+      }
+    },
+    "updated_at": { "type": "string", "format": "date-time" }
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/adaptation-proposal.schema.json",
+  "title": "Interview Feedback Adaptation Proposal",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "feedback_id", "feedback_approved_at", "feedback_digest", "title", "actions", "plan_versions", "created_at"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "id": { "type": "string", "pattern": "^adaptation-proposal_[0-9a-f-]{36}$" },
+    "feedback_id": { "type": "string", "pattern": "^feedback_[0-9a-f-]{36}$" },
+    "feedback_approved_at": { "type": "string", "format": "date-time" },
+    "feedback_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+    "actions": {
+      "type": "array", "minItems": 1, "maxItems": 100,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "type", "scope", "statement", "rationale", "campaign_id", "plan_id", "task_ids", "feedback_entry_ids"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^adaptation-action_[0-9a-f-]{36}$" },
+          "type": { "enum": ["plan_change", "strategy_change"] },
+          "scope": { "enum": ["campaign", "global"] },
+          "statement": { "type": "string", "minLength": 1, "maxLength": 4000 },
+          "rationale": { "type": "string", "minLength": 1, "maxLength": 4000 },
+          "campaign_id": { "type": "string", "pattern": "^campaign_[0-9a-f-]{36}$" },
+          "plan_id": { "type": ["string", "null"], "pattern": "^plan_[0-9a-f-]{36}$" },
+          "task_ids": { "type": "array", "maxItems": 100, "uniqueItems": true, "items": { "type": "string", "pattern": "^task_[0-9a-f-]{36}$" } },
+          "feedback_entry_ids": { "type": "array", "minItems": 1, "maxItems": 100, "uniqueItems": true, "items": { "type": "string", "pattern": "^feedback-entry_[0-9a-f-]{36}$" } }
+        }
+      }
+    },
+    "plan_versions": {
+      "type": "array", "maxItems": 100,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["plan_id", "proposal_id", "approved_at", "digest"],
+        "properties": {
+          "plan_id": { "type": "string", "pattern": "^plan_[0-9a-f-]{36}$" },
+          "proposal_id": { "type": "string", "pattern": "^proposal_[0-9a-f-]{36}$" },
+          "approved_at": { "type": "string", "format": "date-time" },
+          "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        }
+      }
+    },
+    "created_at": { "type": "string", "format": "date-time" }
+  }
+}

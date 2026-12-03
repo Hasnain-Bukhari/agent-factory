@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/resource-inspection-registry.schema.json",
+  "title": "Resource Inspection Receipt Registry",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "receipts", "updated_at"],
+  "properties": {
+    "version": { "const": 1 },
+    "receipts": {
+      "type": "array", "maxItems": 5000,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["inspection", "resource_id"],
+        "properties": {
+          "inspection": { "$ref": "resource-inspection.schema.json" },
+          "resource_id": { "type": ["string", "null"], "pattern": "^resource_[0-9a-f-]{36}$" }
+        }
+      }
+    },
+    "updated_at": { "type": "string", "format": "date-time" }
+  }
+}

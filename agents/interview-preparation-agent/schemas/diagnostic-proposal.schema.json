@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/diagnostic-proposal.schema.json",
+  "title": "Diagnostic Proposal",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "title", "purpose", "campaign_ids", "exercise_ids", "competency_ids", "available_minutes", "instructions", "competency_snapshot", "created_at"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "id": { "type": "string", "pattern": "^diagnostic_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+    "purpose": { "enum": ["initial_baseline", "reassessment", "targeted_check"] },
+    "campaign_ids": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "type": "string", "pattern": "^campaign_" }, "uniqueItems": true },
+    "exercise_ids": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "type": "string", "pattern": "^exercise_" }, "uniqueItems": true },
+    "competency_ids": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "type": "string", "pattern": "^competency_" }, "uniqueItems": true },
+    "available_minutes": { "type": "integer", "minimum": 1, "maximum": 480 },
+    "instructions": { "type": "array", "maxItems": 30, "items": { "type": "string", "minLength": 1, "maxLength": 2000 }, "uniqueItems": true },
+    "competency_snapshot": {
+      "type": "array", "minItems": 1, "maxItems": 100,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["competency_id", "updated_at", "proficiency_level", "last_assessed_at"],
+        "properties": {
+          "competency_id": { "type": "string", "pattern": "^competency_" },
+          "updated_at": { "type": "string", "format": "date-time" },
+          "proficiency_level": { "enum": ["unassessed", "evidence_limited", "developing", "consistent", "strong"] },
+          "last_assessed_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      }
+    },
+    "created_at": { "type": "string", "format": "date-time" }
+  }
+}

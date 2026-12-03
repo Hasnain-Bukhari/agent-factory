@@ -18,7 +18,8 @@ export function createChannelHandler({ channel, authorizedSenderId, agent, sendM
     if (authorized != null && message.senderId !== authorized) return false;
     if (channel === 'whatsapp' && !/^user:.+/.test(message.senderId)) return false;
     try {
-      const selectDelivery = /^\/delivery\s+here$/i.test(message.text)
+      const selectDelivery = /^\/daily\s+\d{4}-\d{2}-\d{2}\s+(?:[01]\d|2[0-3]):[0-5]\d$/i.test(message.text)
+        || /^\/delivery\s+here$/i.test(message.text)
         || /^\/schedule\s+(?:[01]\d|2[0-3]):[0-5]\d\s+(?:[01]\d|2[0-3]):[0-5]\d\s+\d+$/i.test(message.text);
       if (selectDelivery && typeof agent.setAutomationDeliveryTarget === 'function') {
         await agent.setAutomationDeliveryTarget(channel, message.conversationId, message.senderId);

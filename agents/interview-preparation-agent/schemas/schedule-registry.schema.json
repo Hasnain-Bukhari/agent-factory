@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/schedule-registry.schema.json",
+  "title": "Schedule Registry",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "carry_forwards", "updated_at"],
+  "properties": {
+    "version": { "const": 1 },
+    "carry_forwards": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["proposal", "status", "approved_at"],
+        "properties": {
+          "proposal": { "$ref": "carry-forward-proposal.schema.json" },
+          "status": { "const": "approved" },
+          "approved_at": { "type": "string", "format": "date-time" }
+        }
+      }
+    },
+    "updated_at": { "type": "string", "format": "date-time" }
+  }
+}

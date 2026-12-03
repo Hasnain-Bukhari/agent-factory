@@ -20,7 +20,8 @@ Use this skill only when creating or substantially replanning a learning program
 3. Create the complete day-by-day plan when a number of learning days was requested. Every requested day must contain at least one concrete task. Each task must have a day number, one objective, a milestone association, and an estimate; the total for each day must fit the daily budget.
 4. Include learning, practice, and review where useful, but do not invent sources or claim research was performed.
 5. Return the whole concrete plan up front. Do not teach the plan topic by topic while it is being created; teaching begins only when the learner starts a day or asks a focused question.
-6. Return only the structured result requested by the runtime. Persistent changes are the runtime's responsibility.
+6. After presenting the plan, the runtime asks for the Day 1 date and daily delivery time; do not invent them.
+7. Return only the structured result requested by the runtime. Persistent changes are the runtime's responsibility.
 
 ## Quality and failure behavior
 

@@ -84,7 +84,7 @@ export async function createKnowledgeAgent({ agentDir, memoryDir, provider, rese
   }
 
   function automationRuntime() {
-    if (!automationService) automationService = createAutomationService({ files, programs, provider, profile: () => readJson(files.profileFile), ...automationOptions });
+    if (!automationService) automationService = createAutomationService({ files, programs, provider, profile: () => readJson(files.profileFile), lesson: async (program, day) => (await tutoringRuntime().startDay({ program, day, instructions: await tutoringSkills('tutor') })).response, ...automationOptions });
     return automationService;
   }
 
@@ -116,7 +116,8 @@ export async function createKnowledgeAgent({ agentDir, memoryDir, provider, rese
   function formatAutomationStatus(state) {
     const config = state.config;
     const channel = config.delivery_channel || (config.chat_id ? 'telegram' : null);
-    return `Daily automation is ${config.enabled ? 'enabled' : 'disabled'}. Agenda ${config.agenda_time}, evening ${config.evening_time}, combined budget ${config.combined_daily_minutes} minutes. Delivery is ${channel ? `ready on ${channel}` : 'waiting for an authorized owner conversation'}.`;
+    const lessons = Object.values(state.lesson_schedules || {}).filter(item => item.enabled).length;
+    return `${lessons} program lesson schedule(s) enabled. Daily automation is ${config.enabled ? 'enabled' : 'disabled'}. Agenda ${config.agenda_time}, evening ${config.evening_time}, combined budget ${config.combined_daily_minutes} minutes. Delivery is ${channel ? `ready on ${channel}` : 'waiting for an authorized owner conversation'}.`;
   }
 
   function formatPlan(program) {
@@ -130,7 +131,7 @@ export async function createKnowledgeAgent({ agentDir, memoryDir, provider, rese
       lines.push('', `Day ${day} — ${tasks.reduce((sum, task) => sum + task.estimated_minutes, 0)} minutes`);
       for (const task of tasks) lines.push(`- ${task.title}: ${task.objective} (${task.estimated_minutes} minutes)`);
     }
-    lines.push('', 'When you are ready, say “start day 1” and I will give you the full material for that day.');
+    lines.push('', 'When should Day 1 start, and what time should I send your daily lesson? Reply /daily YYYY-MM-DD HH:MM (24-hour time).');
     return lines.join('\n');
   }
 
@@ -175,6 +176,18 @@ export async function createKnowledgeAgent({ agentDir, memoryDir, provider, rese
       await updateJson(files.profileFile, {}, current => ({ ...current, agent_name: agentName, version: 1, updated_at: new Date().toISOString() }));
       return `My name is now ${agentName}.`;
     }
+    const setup = text.match(/^\/daily\s+setup(?:\s+(.+))?$/i);
+    if (setup) {
+      const selected = setup[1] ? await programs.resolve(setup[1].trim()) : await programs.selected();
+      if (!selected) return 'Select a program first, or use /daily setup PROGRAM.';
+      await automationRuntime().beginLessonSetup(selected.id);
+      return `When should Day 1 of ${selected.title} start, and at what time? Reply /daily YYYY-MM-DD HH:MM (24-hour time).`;
+    }
+    const daily = text.match(/^\/daily\s+(\d{4}-\d{2}-\d{2})\s+((?:[01]\d|2[0-3]):[0-5]\d)$/i);
+    if (daily) {
+      const result = await automationRuntime().configureLesson(daily[1], daily[2]);
+      return `Daily lessons for ${result.title} are scheduled from ${daily[1]} at ${daily[2]} in your configured timezone. I will repeat the current day until you say completed day N.`;
+    }
     if (/^\/schedule\s+status$/i.test(text)) return formatAutomationStatus(await automationRuntime().status());
     if (/^\/schedule\s+off$/i.test(text)) {
       const state = await automationRuntime().configure({ enabled: false });
@@ -190,6 +203,7 @@ export async function createKnowledgeAgent({ agentDir, memoryDir, provider, rese
     if (planMatch) {
       const program = await programs.create({ duration_days: planMatch[1], goal: planMatch[2].trim(), current_knowledge: planMatch[3].trim(), time_budget_minutes: planMatch[4] });
       await programs.select(program.id);
+      await automationRuntime().beginLessonSetup(program.id);
       return formatPlan(program);
     }
     if (/^\/?plan\b/i.test(text)) return 'Use: /plan DAYS | GOAL | CURRENT KNOWLEDGE | MINUTES. Example: /plan 3 | Learn MCP | Beginner | 60';
@@ -204,6 +218,16 @@ export async function createKnowledgeAgent({ agentDir, memoryDir, provider, rese
       const selected = await programs.selected();
       if (!selected) return 'Create or select a learning program before checking progress.';
       return formatProgress(await programs.progress(selected.id));
+    }
+    const completedDay = text.match(/^(?:i\s+(?:have\s+)?)?(?:completed|complete|finished|finish|mark)\s+day\s+(\d+)(?:\s+(?:as\s+)?(?:complete|completed|done))?[.!]?$/i);
+    if (completedDay) {
+      const selected = await programs.selected();
+      if (!selected) return 'Select a program before completing a day.';
+      const progress = await programs.progress(selected.id);
+      const day = Number(completedDay[1]);
+      if (progress.current_day !== day) return `The current pending day for ${selected.title} is ${progress.current_day ?? 'none'}.`;
+      for (const task of progress.pending.filter(item => item.day_number === day)) await programs.setTaskStatus(selected.id, task.id, 'completed');
+      return `Day ${day} of ${selected.title} is complete. The next pending day will be sent no earlier than tomorrow.`;
     }
     const completedTasks = text.match(/^(?:i\s+(?:have\s+)?)?completed\s+(task-\d+(?:\s*,\s*task-\d+)*)[.!]?$/i);
     if (completedTasks) {

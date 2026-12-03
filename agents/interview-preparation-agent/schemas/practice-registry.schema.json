@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/practice-registry.schema.json",
+  "title": "Practice Registry",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "exercises", "sessions", "updated_at"],
+  "properties": {
+    "version": { "const": 1 },
+    "exercises": { "type": "array", "items": { "$ref": "exercise.schema.json" } },
+    "sessions": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "proposal", "status", "started_at", "completed_at", "responses"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^session_" },
+          "proposal": { "$ref": "diagnostic-proposal.schema.json" },
+          "status": { "enum": ["active", "completed"] },
+          "started_at": { "type": "string", "format": "date-time" },
+          "completed_at": { "type": ["string", "null"], "format": "date-time" },
+          "responses": {
+            "type": "array",
+            "items": {
+              "type": "object", "additionalProperties": false,
+              "required": ["id", "idempotency_key", "exercise_id", "raw_response", "submitted_at"],
+              "properties": {
+                "id": { "type": "string", "pattern": "^response_" },
+                "idempotency_key": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$" },
+                "exercise_id": { "type": "string", "pattern": "^exercise_" },
+                "raw_response": { "type": "string", "minLength": 1, "maxLength": 50000 },
+                "submitted_at": { "type": "string", "format": "date-time" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "updated_at": { "type": "string", "format": "date-time" }
+  }
+}

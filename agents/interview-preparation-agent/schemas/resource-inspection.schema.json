@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/resource-inspection.schema.json",
+  "title": "Resource Inspection",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "id", "requested_url", "final_url", "retrieved_at", "http_status",
+    "content_type", "byte_length", "content_sha256", "title", "publisher_host",
+    "inspected_sections", "redirect_chain"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "id": { "type": "string", "pattern": "^inspection_[0-9a-f-]{36}$" },
+    "requested_url": { "type": "string", "pattern": "^https://", "maxLength": 2000 },
+    "final_url": { "type": "string", "pattern": "^https://", "maxLength": 2000 },
+    "retrieved_at": { "type": "string", "format": "date-time" },
+    "http_status": { "const": 200 },
+    "content_type": { "enum": ["text/html", "text/plain"] },
+    "byte_length": { "type": "integer", "minimum": 0, "maximum": 524288 },
+    "content_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+    "publisher_host": { "type": "string", "minLength": 1, "maxLength": 253 },
+    "inspected_sections": {
+      "type": "array", "minItems": 1, "maxItems": 20,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["label", "locator"],
+        "properties": {
+          "label": { "type": "string", "minLength": 1, "maxLength": 300 },
+          "locator": { "type": "string", "pattern": "^https://", "maxLength": 2000 }
+        }
+      }
+    },
+    "redirect_chain": {
+      "type": "array", "maxItems": 3,
+      "items": { "type": "string", "pattern": "^https://", "maxLength": 2000 }
+    }
+  }
+}

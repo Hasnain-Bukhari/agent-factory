@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/schedule-audit-event.schema.json",
+  "title": "Schedule Audit Event",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "action", "target_type", "target_id", "occurred_at", "details"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^audit_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" },
+    "action": { "enum": ["task.progress_recorded", "schedule.carry_forward_approved"] },
+    "target_type": { "enum": ["task", "carry_forward"] },
+    "target_id": { "type": "string" },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "details": { "type": "object" }
+  }
+}

@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/interview-requirements.schema.json",
+  "title": "Interview Requirements Exchange Packet",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "packet_id", "exported_at", "source_job_id", "company", "role", "level", "locations", "interview_stages", "requirements", "notes"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "packet_id": { "type": "string", "pattern": "^packet_[0-9a-f-]{36}$" },
+    "exported_at": { "type": "string", "format": "date-time" },
+    "source_job_id": { "type": "string", "pattern": "^job_[0-9a-f-]{36}$" },
+    "company": { "type": "string", "minLength": 1, "maxLength": 300 },
+    "role": { "type": "string", "minLength": 1, "maxLength": 300 },
+    "level": { "type": ["string", "null"], "maxLength": 200 },
+    "locations": {
+      "type": "array",
+      "maxItems": 50,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1, "maxLength": 300 }
+    },
+    "interview_stages": {
+      "type": "array",
+      "maxItems": 50,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1, "maxLength": 300 }
+    },
+    "requirements": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "original_text", "normalized_key", "stage", "confidence", "freshness", "citations", "uncertainty"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^packet_requirement_[0-9a-f-]{36}$" },
+          "original_text": { "type": "string", "minLength": 1, "maxLength": 10000 },
+          "normalized_key": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "maxLength": 160 },
+          "stage": { "type": ["string", "null"], "maxLength": 300 },
+          "confidence": { "enum": ["low", "medium", "high"] },
+          "freshness": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["observed_at", "expires_at"],
+            "properties": {
+              "observed_at": { "type": "string", "format": "date-time" },
+              "expires_at": { "type": ["string", "null"], "format": "date-time" }
+            }
+          },
+          "citations": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": { "$ref": "#/$defs/citation" }
+          },
+          "uncertainty": { "type": ["string", "null"], "maxLength": 2000 }
+        }
+      }
+    },
+    "notes": { "type": ["string", "null"], "maxLength": 10000 }
+  },
+  "$defs": {
+    "citation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "publisher", "locator", "retrieved_at"],
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "publisher": { "type": ["string", "null"], "maxLength": 300 },
+        "locator": { "type": "string", "format": "uri", "pattern": "^https://", "maxLength": 2000 },
+        "retrieved_at": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}

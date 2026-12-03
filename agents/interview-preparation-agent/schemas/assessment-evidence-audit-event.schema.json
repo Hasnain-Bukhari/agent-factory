@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/assessment-evidence-audit-event.schema.json",
+  "title": "Assessment Evidence Projection Audit Event",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "action", "target_type", "target_id", "occurred_at", "details"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^audit_" },
+    "action": { "const": "assessment_evidence.approved" },
+    "target_type": { "const": "evidence_proposal" },
+    "target_id": { "type": "string", "pattern": "^evidence-proposal_" },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "details": {
+      "type": "object", "additionalProperties": false, "required": ["assessment_id", "evidence_ids"],
+      "properties": {
+        "assessment_id": { "type": "string", "pattern": "^assessment_" },
+        "evidence_ids": { "type": "array", "minItems": 1, "maxItems": 100, "uniqueItems": true, "items": { "type": "string", "pattern": "^evidence_" } }
+      }
+    }
+  }
+}

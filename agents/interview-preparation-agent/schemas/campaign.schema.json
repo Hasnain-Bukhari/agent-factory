@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/campaign.schema.json",
+  "title": "Interview Preparation Campaign",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "name", "type", "companies", "role", "level", "requirement_ids", "competency_ids", "status", "created_at", "updated_at"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^campaign_[0-9a-f-]{36}$" },
+    "name": { "type": "string", "minLength": 1, "maxLength": 300 },
+    "type": { "enum": ["general", "single_company", "multi_company"] },
+    "companies": {
+      "type": "array",
+      "maxItems": 50,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1, "maxLength": 300 }
+    },
+    "role": { "type": "string", "minLength": 1, "maxLength": 300 },
+    "level": { "type": ["string", "null"], "maxLength": 200 },
+    "requirement_ids": {
+      "type": "array",
+      "maxItems": 1000,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^requirement_[0-9a-f-]{36}$" }
+    },
+    "competency_ids": {
+      "type": "array",
+      "maxItems": 1000,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^competency_[0-9a-f-]{36}$" }
+    },
+    "status": { "enum": ["draft", "active", "paused", "completed", "archived"] },
+    "created_at": { "type": "string", "format": "date-time" },
+    "updated_at": { "type": "string", "format": "date-time" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "type": { "const": "general" } } },
+      "then": { "properties": { "companies": { "maxItems": 0 } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "single_company" } } },
+      "then": { "properties": { "companies": { "minItems": 1, "maxItems": 1 } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "multi_company" } } },
+      "then": { "properties": { "companies": { "minItems": 2 } } }
+    }
+  ]
+}
