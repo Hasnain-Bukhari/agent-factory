@@ -1,7 +1,7 @@
 # Interview Preparation Agent instructions
 
-- Follow the repository `AGENT_STANDARD.md` and this directory's `ROADMAP.md`. Keep `AGENT.md`, local skills, schemas, user guidance, runtime behavior, and synthetic tests aligned.
-- Implement only the first unfinished roadmap milestone and obtain explicit owner confirmation for the exact proposed repository change before editing.
+- Follow the repository `AGENT_STANDARD.md`. Keep `AGENT.md`, local skills, schemas, user guidance, runtime behavior, and synthetic tests aligned.
+- Explain the exact proposed repository change and obtain explicit owner confirmation before editing.
 - Keep this agent standalone. Do not import another agent's runtime, read or write another agent's memory, or place this agent's files outside this directory.
 - Use `templates/agent/` as the starting contract, then replace generic guidance with interview-preparation-specific behavior before considering a file complete.
 - Use native Node.js 22, JSON, JSONL, and Markdown unless the owner approves a demonstrated need for a dependency or different storage design.
@@ -13,4 +13,4 @@
 - Accept only authenticated private owner messages. Keep Telegram and WhatsApp authentication, credentials, cursors, replay protection, pending confirmations, idempotency, and replies scoped by channel and sender.
 - Require explicit owner confirmation immediately before destructive or externally visible actions beyond replying to the owner's current message. Verify persistence or delivery before reporting success.
 - Use stable IDs for campaigns, competencies, requirements, resources, sessions, evidence, feedback, and proposals. Corrections and destructive targets must resolve by stable identity.
-- Keep changes small and reversible. Update `ROADMAP.md` only after acceptance evidence verifies the corresponding progress.
+- Keep changes small and reversible. Verify behavior with synthetic tests before documenting a capability as supported.

@@ -68,7 +68,7 @@ test('supports every preparation module independently and in one bounded diagnos
       format: FORMAT[competency.module], difficulty: 'intermediate', prompt: `Provide a raw synthetic response for ${competency.module}.`,
       constraints: ['Do not use real interview material.'], expected_minutes: 10, campaign_ids: [state.campaign.id],
       requirement_ids: [state.requirements[index].id], competency_ids: [competency.id],
-      source: { kind: 'synthetic_fixture', label: 'M4-A synthetic fixture' }
+      source: { kind: 'synthetic_fixture', label: 'Practice synthetic fixture' }
     }, { at: `2026-12-02T08:${String(index).padStart(2, '0')}:00.000Z` });
     exercises.push(result.exercise);
   }
@@ -155,7 +155,7 @@ test('rejects an over-budget diagnostic before persistence', async t => {
     idempotency_key: 'synthetic-over-budget', title: 'Long synthetic exercise', module: competency.module, format: FORMAT[competency.module],
     difficulty: 'advanced', prompt: 'Complete a long synthetic exercise.', constraints: [], expected_minutes: 60,
     campaign_ids: [state.campaign.id], requirement_ids: [state.requirements[0].id], competency_ids: [competency.id],
-    source: { kind: 'synthetic_fixture', label: 'M4-A synthetic fixture' }
+    source: { kind: 'synthetic_fixture', label: 'Practice synthetic fixture' }
   })).exercise;
   await assert.rejects(previewDiagnostic(state.practiceFile, state.campaignFile, state.competencyFile, state.requirementFile, {
     title: 'Over-budget diagnostic', purpose: 'targeted_check', campaign_ids: [state.campaign.id], exercise_ids: [exercise.id],

@@ -31,8 +31,8 @@ function requirementInput(competencyId, company) {
   };
 }
 
-test('M3 planning and M4 diagnostic/mock CLI preserve reviewed proposals, confirmation, and raw responses', async t => {
-  const memoryDir = await mkdtemp(path.join(os.tmpdir(), 'interview-preparation-m3-cli-'));
+test('planning and diagnostic/mock CLI preserve reviewed proposals, confirmation, and raw responses', async t => {
+  const memoryDir = await mkdtemp(path.join(os.tmpdir(), 'interview-preparation-workflow-cli-'));
   t.after(() => rm(memoryDir, { recursive: true, force: true }));
   await run(memoryDir, ['init']);
   assert.equal((await run(memoryDir, ['resource:registry'])).version, 1);
