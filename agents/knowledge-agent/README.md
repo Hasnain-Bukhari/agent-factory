@@ -97,7 +97,7 @@ start day 1
 progress
 ```
 
-The plan response shows all requested days immediately. The morning agenda keeps unfinished work on the earliest pending day. Starting a day returns its complete lesson, examples, practice, understanding check, and any available reviewed resources. Progress reports only recorded completion and understanding evidence, then asks what the learner completed, understood, struggled with, or wants adjusted.
+The plan response shows all requested days immediately and asks for the Day 1 date and daily delivery time. Reply `/daily YYYY-MM-DD HH:MM` in the channel that should receive lessons. Each day the full current lesson is sent until you explicitly say `completed day 1`; the next pending day is sent no earlier than the next local day. For an existing plan, use `/daily setup PROGRAM`, then provide its date and time. Select the relevant program before marking a day complete. The morning agenda keeps unfinished work on the earliest pending day. Starting a day returns its complete lesson, examples, practice, understanding check, and any available reviewed resources. Progress reports only recorded completion and understanding evidence, then asks what the learner completed, understood, struggled with, or wants adjusted.
 
 List every CLI command with:
 
@@ -180,7 +180,7 @@ Configure automation from either channel:
 /schedule 08:00 20:00 60
 ```
 
-The arguments are agenda time, evening-check-in time, and combined daily learning minutes. Use `/schedule status` or `/schedule off` to inspect or disable it.
+The arguments are agenda time, evening-check-in time, and combined daily learning minutes. Use `/schedule status` to inspect automation or `/schedule off` to disable both agenda and lesson schedules. The commands above configure the optional legacy agenda and evening check-in; per-program full lessons use `/daily`.
 
 Only one channel sends scheduled messages, preventing duplicate agendas when both processes run. Send this from the channel that should receive future scheduled messages:
 

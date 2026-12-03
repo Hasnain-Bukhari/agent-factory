@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/reliability-scheduler.schema.json",
+  "title": "Reliability Scheduler Registry",
+  "type": "object", "additionalProperties": false,
+  "required": ["version", "schedules", "occurrences", "updated_at"],
+  "properties": {
+    "version": { "const": 1 },
+    "updated_at": { "type": "string", "format": "date-time" },
+    "schedules": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "campaign_id", "interval_days", "inactivity_days", "next_due_at", "enabled", "created_at"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^review-schedule_[0-9a-f-]{36}$" },
+          "campaign_id": { "type": "string", "pattern": "^campaign_[0-9a-f-]{36}$" },
+          "interval_days": { "type": "integer", "minimum": 1, "maximum": 3650 },
+          "inactivity_days": { "type": "integer", "minimum": 1, "maximum": 3650 },
+          "next_due_at": { "type": "string", "format": "date-time" },
+          "enabled": { "type": "boolean" },
+          "created_at": { "type": "string", "format": "date-time" }
+        }
+      }
+    },
+    "occurrences": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "schedule_id", "due_at", "status", "attempts", "last_attempt_at", "result", "error"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^review-occurrence_[0-9a-f-]{36}$" },
+          "schedule_id": { "type": "string", "pattern": "^review-schedule_[0-9a-f-]{36}$" },
+          "due_at": { "type": "string", "format": "date-time" },
+          "status": { "enum": ["running", "completed", "failed"] },
+          "attempts": { "type": "integer", "minimum": 1, "maximum": 1000 },
+          "last_attempt_at": { "type": "string", "format": "date-time" },
+          "result": { "type": ["object", "null"] },
+          "error": { "type": ["string", "null"], "minLength": 1, "maxLength": 1000 }
+        }
+      }
+    }
+  }
+}

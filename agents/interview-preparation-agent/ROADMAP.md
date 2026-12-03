@@ -1,6 +1,6 @@
 # Interview Preparation Agent — Architecture Roadmap
 
-**Status:** Architecture and roadmap approved; implementation authorized
+**Status:** M0–M7 synthetic acceptance complete; optional live channel delivery unverified
 **Target:** Local, single-user, standalone agent
 **Approach:** KISS, evidence-based preparation, selective memory, controlled improvement
 
@@ -321,26 +321,26 @@ Before adapting external material, record the repository, exact commit, exact fi
 
 - [x] Capture actual interview recollection, direct feedback, outcomes, and stage changes.
 - [x] Generate reviewable adaptation proposals and apply only accepted persistent changes.
-- [ ] Preserve raw feedback and distinguish fact, recollection, and inference.
+- [x] Preserve raw feedback and distinguish fact, recollection, and inference.
 
 **Done when:** synthetic interview outcomes lead to traceable proposed plan changes, and rejected proposals leave authoritative strategy unchanged.
 
 ### M6 — Refresh, inactivity, and long-term reliability
 
-- [ ] Implement evidence staleness, prolonged-inactivity reassessment, and optional knowledge refresh.
-- [ ] Implement deduplicated scheduling, bounded catch-up, and transparent failure recovery.
-- [ ] Verify selective retrieval across active, completed, archived, and reopened campaigns.
+- [x] Implement evidence staleness, prolonged-inactivity reassessment, and optional knowledge refresh.
+- [x] Implement deduplicated scheduling, bounded catch-up, and transparent failure recovery.
+- [x] Verify selective retrieval across active, completed, archived, and reopened campaigns.
 
 **Done when:** an old campaign resumes through a bounded diagnostic, stale sources are not silently trusted, and unrelated history stays out of context.
 
 ### M7 — End-to-end acceptance
 
-- [ ] Complete all repository and agent acceptance checks with synthetic fixtures.
-- [ ] Verify local, Telegram-only, WhatsApp-only, dual-channel, and no-channel configurations.
-- [ ] Verify replay protection, idempotency, origin-channel replies, confirmation boundaries, provider failure, recovery, and false-success prevention.
-- [ ] Document setup, memory, limitations, exchange workflow, and operational safety.
+- [x] Complete all repository and agent acceptance checks with synthetic fixtures.
+- [x] Verify local, Telegram-only, WhatsApp-only, dual-channel, and no-channel configurations.
+- [x] Verify replay protection, idempotency, origin-channel replies, confirmation boundaries, provider failure, recovery, and false-success prevention.
+- [x] Document setup, memory, limitations, exchange workflow, and operational safety.
 
-**Done when:** the full preparation cycle works reliably without a database, unnecessary dependency, shared memory, or unverified claim.
+**Done when:** the full preparation cycle works reliably without a database, unnecessary dependency, shared memory, or unverified claim. Synthetic acceptance is complete; live channel delivery remains an operational check.
 
 ## 10. Acceptance criteria
 

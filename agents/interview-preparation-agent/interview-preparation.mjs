@@ -7,6 +7,8 @@ import { initializeAssessmentRegistry } from './src/assessments.mjs';
 import { initializeAssessmentEvidenceRegistry } from './src/assessment-evidence.mjs';
 import { initializeInterviewFeedbackRegistry } from './src/interview-feedback.mjs';
 import { initializeAdaptationRegistry } from './src/adaptations.mjs';
+import { initializeFeedbackInferenceRegistry } from './src/feedback-inferences.mjs';
+import { initializeReliabilityScheduler } from './src/reliability-scheduler.mjs';
 import { initializeCampaignRegistry } from './src/campaigns.mjs';
 import { initializeCompetencyProfile } from './src/competencies.mjs';
 import { createCodexProvider, requireCodexLogin } from './src/model.mjs';
@@ -18,6 +20,8 @@ import { initializeRequirementRegistry } from './src/requirements.mjs';
 import { initializeResourceInspectionRegistry, initializeResourceRegistry } from './src/resources.mjs';
 import { initializeScheduleRegistry, initializeTaskProgressRegistry } from './src/schedules.mjs';
 import { initializeMemory } from './src/storage.mjs';
+import { previewStorageRecovery, restoreStorageRecovery } from './src/storage-recovery.mjs';
+import { previewTransportRecovery, restoreTransportRecovery, transportStateFile } from './src/transport.mjs';
 
 const agentDir = path.dirname(fileURLToPath(import.meta.url));
 const memoryDir = path.resolve(
@@ -75,6 +79,10 @@ async function main() {
   if (command === 'help') {
     return output({ commands: [
       'init',
+      'transport:recovery:preview',
+      'transport:recovery:restore --json JSON | --input FILE --confirm',
+      'storage:recovery:preview --file NAME',
+      'storage:recovery:restore --json JSON | --input FILE --confirm',
       'profile',
       'name:set --name NAME',
       'name:reset',
@@ -102,6 +110,7 @@ async function main() {
       'campaign:registry',
       'campaign:list [--status STATUS] [--type TYPE] [--include-archived]',
       'campaign:view --id ID',
+      'context:retrieve --json JSON | --input FILE',
       'campaign:create --json JSON | --input FILE',
       'campaign:links --id ID --json JSON | --input FILE',
       'campaign:transition --id ID --status STATUS [--confirm]',
@@ -157,6 +166,12 @@ async function main() {
       'adaptation:strategies',
       'adaptation:plan-changes',
       'adaptation:audit',
+      'feedback:inference:registry',
+      'feedback:inference:preview --json JSON | --input FILE',
+      'feedback:inference:save --json JSON | --input FILE --confirm',
+      'feedback:inference:list [--feedback ID]',
+      'feedback:classified-view --id ID',
+      'feedback:inference:audit',
       'task-progress:registry',
       'task-progress:record --plan ID --task ID --json JSON | --input FILE',
       'task-progress:list [--plan ID] [--task ID]',
@@ -173,6 +188,16 @@ async function main() {
       'resource:view --id ID',
       'resource:refresh --id ID --confirm',
       'resource:audit',
+      'reliability:review --campaign ID [--inactivity-days NUMBER] [--at DATE]',
+      'reassessment:preview --json JSON | --input FILE',
+      'knowledge-refresh:preview --json JSON | --input FILE',
+      'reliability-schedule:registry',
+      'reliability-schedule:create --json JSON | --input FILE',
+      'reliability-schedule:enable --id ID',
+      'reliability-schedule:disable --id ID',
+      'reliability-schedule:run [--max NUMBER]',
+      'reliability-schedule:recover --id ID',
+      'reliability-schedule:retry --id ID',
       'chat --message TEXT',
       'help'
     ] });
@@ -191,12 +216,19 @@ async function main() {
     await initializeAssessmentEvidenceRegistry(initialized.memoryDir);
     await initializeInterviewFeedbackRegistry(initialized.memoryDir);
     await initializeAdaptationRegistry(initialized.memoryDir);
+    await initializeFeedbackInferenceRegistry(initialized.memoryDir);
+    await initializeReliabilityScheduler(initialized.memoryDir);
     await initializeTaskProgressRegistry(initialized.memoryDir);
     await initializeScheduleRegistry(initialized.memoryDir);
     await initializeResourceRegistry(initialized.memoryDir);
     await initializeResourceInspectionRegistry(initialized.memoryDir);
     return output({ ready: true, memory_dir: initialized.memoryDir });
   }
+
+  if (command === 'transport:recovery:preview') return output(await previewTransportRecovery(transportStateFile(memoryDir)));
+  if (command === 'transport:recovery:restore') return output(await restoreTransportRecovery(transportStateFile(memoryDir), await inputJson(), { confirmed: process.argv.includes('--confirm') }));
+  if (command === 'storage:recovery:preview') return output(await previewStorageRecovery(memoryDir, argument('--file')));
+  if (command === 'storage:recovery:restore') return output(await restoreStorageRecovery(memoryDir, await inputJson(), { confirmed: process.argv.includes('--confirm') }));
 
   const needsProvider = command === 'chat';
   if (needsProvider) requireCodexLogin();
@@ -272,6 +304,7 @@ async function main() {
     includeArchived: process.argv.includes('--include-archived')
   }));
   if (command === 'campaign:view') return output(await agent.getCampaignView(argument('--id')));
+  if (command === 'context:retrieve') return output(await agent.retrieveSelectiveContext(await inputJson()));
   if (command === 'campaign:create') return output(await agent.createCampaign(await inputJson()));
   if (command === 'campaign:links') {
     return output(await agent.updateCampaignLinks(argument('--id'), await inputJson()));
@@ -349,6 +382,18 @@ async function main() {
   if (command === 'adaptation:strategies') return output(await agent.listAcceptedStrategies());
   if (command === 'adaptation:plan-changes') return output(await agent.listAcceptedPlanChanges());
   if (command === 'adaptation:audit') return output(await agent.listAdaptationAudit());
+  if (command === 'feedback:inference:registry') return output(await agent.getFeedbackInferenceRegistry());
+  if (command === 'feedback:inference:preview') return output(await agent.previewFeedbackInferences(await inputJson()));
+  if (command === 'feedback:inference:save') {
+    return output(await agent.saveFeedbackInferences(await inputJson(), {
+      confirmed: process.argv.includes('--confirm')
+    }));
+  }
+  if (command === 'feedback:inference:list') {
+    return output(await agent.listFeedbackInferences({ feedbackId: argument('--feedback') }));
+  }
+  if (command === 'feedback:classified-view') return output(await agent.getClassifiedFeedbackView(argument('--id')));
+  if (command === 'feedback:inference:audit') return output(await agent.listFeedbackInferenceAudit());
   if (command === 'task-progress:registry') return output(await agent.getTaskProgressRegistry());
   if (command === 'task-progress:record') {
     return output(await agent.recordTaskProgress(argument('--plan'), argument('--task'), await inputJson()));
@@ -394,6 +439,22 @@ async function main() {
     }));
   }
   if (command === 'resource:audit') return output(await agent.listResourceAudit());
+  if (command === 'reliability:review') return output(await agent.reviewCampaignReliability({
+    campaignId: argument('--campaign'),
+    inactivityDays: argument('--inactivity-days') === undefined ? 30 : Number(argument('--inactivity-days')),
+    at: argument('--at')
+  }));
+  if (command === 'reassessment:preview') return output(await agent.previewInactivityReassessment(await inputJson()));
+  if (command === 'knowledge-refresh:preview') return output(await agent.previewKnowledgeRefresh(await inputJson()));
+  if (command === 'reliability-schedule:registry') return output(await agent.getReliabilityScheduler());
+  if (command === 'reliability-schedule:create') return output(await agent.configureReliabilitySchedule(await inputJson()));
+  if (command === 'reliability-schedule:enable') return output(await agent.setReliabilityScheduleEnabled(argument('--id'), true));
+  if (command === 'reliability-schedule:disable') return output(await agent.setReliabilityScheduleEnabled(argument('--id'), false));
+  if (command === 'reliability-schedule:run') return output(await agent.runReliabilitySchedules({
+    maxOccurrences: argument('--max') === undefined ? 5 : Number(argument('--max'))
+  }));
+  if (command === 'reliability-schedule:recover') return output(await agent.recoverInterruptedReliabilityOccurrence(argument('--id')));
+  if (command === 'reliability-schedule:retry') return output(await agent.retryReliabilityOccurrence(argument('--id')));
   if (command === 'chat') return output({ response: await agent.reply(await inputText()) });
 
   throw new Error(`Unknown command: ${command}`);

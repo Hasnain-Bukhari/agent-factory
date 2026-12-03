@@ -199,6 +199,9 @@ function validateCampaignLinks(campaign, requirementRegistry, { requireActive = 
 }
 
 async function updateValidatedRegistry(file, competencyFile, requirementFile, update) {
+  // Reject an already-damaged audit log before changing authoritative state.
+  // This is a preflight, not a transaction across the two files.
+  await readJsonl(auditFileFor(file));
   const state = await domainState(competencyFile, requirementFile);
   return updateJson(file, defaultCampaignRegistry(), current => {
     const registry = validateCampaignRegistry(current, state.requirementIds, state.competencyIds);

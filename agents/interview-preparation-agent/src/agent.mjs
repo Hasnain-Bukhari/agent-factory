@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
+import { loadRelevantSkill } from './skills.mjs';
 import {
   createCampaign,
   getCampaignView,
@@ -103,6 +104,15 @@ import {
   readAdaptationRegistry
 } from './adaptations.mjs';
 import {
+  getClassifiedFeedbackView,
+  initializeFeedbackInferenceRegistry,
+  listFeedbackInferenceAudit,
+  listFeedbackInferences,
+  previewFeedbackInferences,
+  readFeedbackInferenceRegistry,
+  saveFeedbackInferences
+} from './feedback-inferences.mjs';
+import {
   addRequirement,
   consolidateRequirements,
   correctRequirement,
@@ -140,7 +150,18 @@ import {
   recordTaskProgress,
   saveCarryForward
 } from './schedules.mjs';
+import {
+  previewInactivityReassessment,
+  previewKnowledgeRefresh,
+  reviewCampaignReliability
+} from './reliability.mjs';
+import {
+  configureReliabilitySchedule, initializeReliabilityScheduler, readReliabilityScheduler,
+  recoverInterruptedReliabilityOccurrence, retryReliabilityOccurrence, runReliabilitySchedules,
+  setReliabilityScheduleEnabled
+} from './reliability-scheduler.mjs';
 import { initializeMemory } from './storage.mjs';
+import { retrieveSelectiveContext } from './selective-retrieval.mjs';
 
 function validateMessage(value) {
   if (typeof value !== 'string') throw new TypeError('Message must be text.');
@@ -150,7 +171,14 @@ function validateMessage(value) {
   return message;
 }
 
-function identityRequest(message) {
+const UNSUPPORTED_CHAT_ACTION = /^(?:please\s+)?(?:archive|delete|remove|send|publish|submit|save|apply|approve|reject|refresh)\b/i;
+const ACTION_REPLY = 'That change requires a reviewed local command. No state was changed or external action taken.';
+
+function asksForUnsupportedAction(message) {
+  return UNSUPPORTED_CHAT_ACTION.test(message);
+}
+
+export function identityRequest(message) {
   if (/^(?:what(?:'s| is)|tell me) your name\??$/i.test(message) || /^who are you\??$/i.test(message)) {
     return { kind: 'get' };
   }
@@ -181,10 +209,12 @@ export async function createInterviewPreparationAgent({ agentDir, memoryDir, pro
   const assessmentEvidenceFile = await initializeAssessmentEvidenceRegistry(directories.memoryDir);
   const interviewFeedbackFile = await initializeInterviewFeedbackRegistry(directories.memoryDir);
   const adaptationFile = await initializeAdaptationRegistry(directories.memoryDir);
+  const feedbackInferenceFile = await initializeFeedbackInferenceRegistry(directories.memoryDir);
   const progressFile = await initializeTaskProgressRegistry(directories.memoryDir);
   const scheduleFile = await initializeScheduleRegistry(directories.memoryDir);
   const resourceFile = await initializeResourceRegistry(directories.memoryDir);
   const resourceInspectionFile = await initializeResourceInspectionRegistry(directories.memoryDir);
+  const reliabilitySchedulerFile = await initializeReliabilityScheduler(directories.memoryDir);
   const policy = await readFile(path.join(agentDir, 'AGENT.md'), 'utf8');
 
   return {
@@ -294,6 +324,10 @@ export async function createInterviewPreparationAgent({ agentDir, memoryDir, pro
 
     getCampaignView(campaignId) {
       return getCampaignView(campaignFile, competencyFile, requirementFile, campaignId);
+    },
+
+    retrieveSelectiveContext(options) {
+      return retrieveSelectiveContext({ campaignFile, competencyFile, requirementFile, practiceFile, mockFile, feedbackFile: interviewFeedbackFile, resourceFile }, options);
     },
 
     createCampaign(input, options) {
@@ -518,6 +552,30 @@ export async function createInterviewPreparationAgent({ agentDir, memoryDir, pro
       return listAdaptationAudit(adaptationFile);
     },
 
+    getFeedbackInferenceRegistry() {
+      return readFeedbackInferenceRegistry(feedbackInferenceFile);
+    },
+
+    previewFeedbackInferences(input, options) {
+      return previewFeedbackInferences(interviewFeedbackFile, input, options);
+    },
+
+    saveFeedbackInferences(proposal, options) {
+      return saveFeedbackInferences(feedbackInferenceFile, interviewFeedbackFile, proposal, options);
+    },
+
+    listFeedbackInferences(options) {
+      return listFeedbackInferences(feedbackInferenceFile, options);
+    },
+
+    getClassifiedFeedbackView(feedbackId) {
+      return getClassifiedFeedbackView(interviewFeedbackFile, feedbackInferenceFile, feedbackId);
+    },
+
+    listFeedbackInferenceAudit() {
+      return listFeedbackInferenceAudit(feedbackInferenceFile);
+    },
+
     getTaskProgressRegistry() {
       return readTaskProgressRegistry(progressFile);
     },
@@ -586,8 +644,71 @@ export async function createInterviewPreparationAgent({ agentDir, memoryDir, pro
       return listResourceAudit(resourceFile);
     },
 
+    reviewCampaignReliability(options) {
+      return reviewCampaignReliability(
+        campaignFile, competencyFile, requirementFile, resourceFile, practiceFile, options
+      );
+    },
+
+    previewInactivityReassessment(input, options) {
+      return previewInactivityReassessment(
+        campaignFile, competencyFile, requirementFile, resourceFile, practiceFile, input, options
+      );
+    },
+
+    previewKnowledgeRefresh(input, options) {
+      return previewKnowledgeRefresh(
+        campaignFile, competencyFile, requirementFile, resourceFile, input, options
+      );
+    },
+
+    getReliabilityScheduler() { return readReliabilityScheduler(reliabilitySchedulerFile); },
+
+    configureReliabilitySchedule(input, options) {
+      return configureReliabilitySchedule(reliabilitySchedulerFile, campaignFile, competencyFile, requirementFile, resourceFile, practiceFile, input, options);
+    },
+
+    setReliabilityScheduleEnabled(scheduleId, enabled, options) {
+      return setReliabilityScheduleEnabled(reliabilitySchedulerFile, scheduleId, enabled, options);
+    },
+
+    runReliabilitySchedules(options) {
+      return runReliabilitySchedules(reliabilitySchedulerFile, campaignFile, competencyFile, requirementFile, resourceFile, practiceFile, options);
+    },
+
+    retryReliabilityOccurrence(occurrenceId, options) {
+      return retryReliabilityOccurrence(reliabilitySchedulerFile, campaignFile, competencyFile, requirementFile, resourceFile, practiceFile, occurrenceId, options);
+    },
+
+    recoverInterruptedReliabilityOccurrence(occurrenceId, options) {
+      return recoverInterruptedReliabilityOccurrence(reliabilitySchedulerFile, occurrenceId, options);
+    },
+
     async reply(value) {
       const message = validateMessage(value);
+      if (/^campaign:/i.test(message)) {
+        const match = /^campaign:(\S+)\s+([\s\S]+)$/i.exec(message);
+        if (!match) return 'Provide a campaign ID and a question, for example: campaign:CAMPAIGN_ID How should I prepare?';
+        if (asksForUnsupportedAction(match[2].trim())) return ACTION_REPLY;
+        if (typeof provider.answerCampaignQuestion !== 'function') throw new Error('Campaign question provider is unavailable.');
+        const context = await retrieveSelectiveContext({ campaignFile, competencyFile, requirementFile, practiceFile, mockFile, feedbackFile: interviewFeedbackFile, resourceFile }, {
+          campaign_id: match[1], limits: { files: 3, records: 20, excerpt_chars: 300, age_days: 180 }
+        });
+        const now = Date.parse(context.as_of);
+        const isCurrent = expiry => expiry !== null && Date.parse(expiry) > now;
+        const freshRequirements = context.requirements.filter(item => Date.parse(item.observed_at) <= now && isCurrent(item.expires_at));
+        const linked = new Set(freshRequirements.flatMap(item => item.competency_ids));
+        const freshCompetencies = context.competencies.filter(item => linked.has(item.id) && (item.proficiency === 'unassessed' || (item.assessed_at !== null && Date.parse(item.assessed_at) <= now && isCurrent(item.expires_at))));
+        const omitted = freshRequirements.length !== context.requirements.length || freshCompetencies.length !== context.competencies.length;
+        const bounded = { ...context, requirements: freshRequirements, competencies: freshCompetencies };
+        if (!freshRequirements.length) return 'There are no current, dated requirements in the selected campaign context. Please review or update them before requesting personalized guidance.';
+        const profile = await readProfile(profileFile);
+        const question = validateMessage(match[2]);
+        const skill = await loadRelevantSkill(agentDir, question);
+        const response = await provider.answerCampaignQuestion({ policy, profile, message: question, context: bounded, skill });
+        if (typeof response !== 'string' || !response.trim()) throw new Error('Model provider returned an empty response.');
+        return `Based on limited campaign context${omitted ? ' (stale or undated records omitted)' : ''}; session history and feedback were not consulted.\n\n${response.trim()}`;
+      }
       const identity = identityRequest(message);
       if (identity?.kind === 'get') {
         const profile = await readProfile(profileFile);
@@ -602,8 +723,11 @@ export async function createInterviewPreparationAgent({ agentDir, memoryDir, pro
         return `My name is now ${DEFAULT_AGENT_NAME}.`;
       }
 
+      if (asksForUnsupportedAction(message)) return ACTION_REPLY;
+
       const profile = await readProfile(profileFile);
-      const response = await provider.answerGeneralQuestion({ policy, profile, message });
+      const skill = await loadRelevantSkill(agentDir, message);
+      const response = await provider.answerGeneralQuestion({ policy, profile, message, skill });
       if (typeof response !== 'string' || !response.trim()) {
         throw new Error('Model provider returned an empty response.');
       }

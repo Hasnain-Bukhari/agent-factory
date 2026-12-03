@@ -1,8 +1,7 @@
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   access,
-  appendFile,
   chmod,
   copyFile,
   mkdir,
@@ -109,17 +108,22 @@ async function replaceFile(file, text, { backup = true } = {}) {
     await handle.close();
   }
   await rename(temporary, file);
+  if (await readFile(file, 'utf8') !== text) throw new Error(`Persistence verification failed for ${path.basename(file)}.`);
 }
 
 async function parseWithRecovery(file, parser) {
+  let text;
   try {
-    return parser(await readFile(file, 'utf8'));
+    text = await readFile(file, 'utf8');
   } catch (error) {
-    if (error.code === 'ENOENT') throw error;
-    const backup = await readFile(`${file}.bak`, 'utf8');
-    const value = parser(backup);
-    await replaceFile(file, backup, { backup: false });
-    return value;
+    if (error.code !== 'ENOENT') throw error;
+    if (await exists(`${file}.bak`)) throw new Error(`Recovery required for missing ${path.basename(file)}; automatic rollback is disabled.`);
+    throw error;
+  }
+  try {
+    return parser(text);
+  } catch (error) {
+    throw new Error(`Recovery required for corrupted ${path.basename(file)}; automatic rollback is disabled.`, { cause: error });
   }
 }
 
@@ -134,6 +138,18 @@ function parseJsonl(text) {
   });
 }
 
+function stringifyJson(value, spacing) {
+  const serialized = JSON.stringify(value, (key, item) => {
+    if (item === undefined || typeof item === 'function' || typeof item === 'symbol'
+      || typeof item === 'bigint' || (typeof item === 'number' && !Number.isFinite(item))) {
+      throw new TypeError('JSON value must be serializable without loss.');
+    }
+    return item;
+  }, spacing);
+  if (serialized === undefined) throw new TypeError('JSON value must be serializable without loss.');
+  return serialized;
+}
+
 export function createStableId(prefix) {
   if (typeof prefix !== 'string' || !ID_PREFIX.test(prefix)) {
     throw new TypeError('Stable ID prefix must start with a lowercase letter and contain only lowercase letters, digits, or hyphens.');
@@ -142,7 +158,8 @@ export function createStableId(prefix) {
 }
 
 export async function writeJson(file, value) {
-  const text = `${JSON.stringify(value, null, 2)}\n`;
+  const serialized = stringifyJson(value, 2);
+  const text = `${serialized}\n`;
   return serialize(file, () => withFileLock(file, () => replaceFile(file, text)));
 }
 
@@ -160,17 +177,55 @@ export async function updateJson(file, fallback, update) {
   return serialize(file, () => withFileLock(file, async () => {
     const current = await readJson(file, fallback);
     const next = await update(structuredClone(current));
-    await replaceFile(file, `${JSON.stringify(next, null, 2)}\n`);
+    const serialized = stringifyJson(next, 2);
+    await replaceFile(file, `${serialized}\n`);
     return next;
   }));
 }
 
+function digest(text) { return createHash('sha256').update(text).digest('hex'); }
+
+// Preview and restore execute under the same lock as normal writes. The caller
+// validates both the domain state and the exact reviewed preview.
+export async function inspectJsonBackup(file, inspect, expectedPreview = null) {
+  return serialize(file, () => withFileLock(file, async () => {
+    let primary = null;
+    try { primary = await readFile(file, 'utf8'); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    const backup = await readFile(`${file}.bak`, 'utf8');
+    const preview = inspect({ primary, backup, primaryDigest: primary === null ? null : digest(primary), backupDigest: digest(backup) });
+    if (expectedPreview !== null) {
+      if (JSON.stringify(preview) !== JSON.stringify(expectedPreview)) throw new Error('Recovery preview is stale or has been changed.');
+      if (primary !== null) {
+        const preserved = `${file}.damaged.${digest(primary)}`;
+        let handle;
+        try { handle = await open(preserved, 'wx', 0o600); }
+        catch (error) {
+          if (error.code !== 'EEXIST' || digest(await readFile(preserved, 'utf8')) !== digest(primary)) throw error;
+        }
+        if (handle) {
+          try { await handle.writeFile(primary, 'utf8'); await handle.sync(); }
+          finally { await handle.close(); }
+        }
+      }
+      await replaceFile(file, backup, { backup: false });
+    }
+    return preview;
+  }));
+}
+
 export async function appendJsonl(file, value) {
+  const serialized = stringifyJson(value);
   return serialize(file, () => withFileLock(file, async () => {
     await ensurePrivateDirectory(path.dirname(file));
-    if (await exists(file)) await copyFile(file, `${file}.bak`);
-    await appendFile(file, `${JSON.stringify(value)}\n`, { encoding: 'utf8', mode: 0o600 });
-    await chmod(file, 0o600);
+    await readJsonl(file);
+    let existing = '';
+    try { existing = await readFile(file, 'utf8'); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    if (existing && !existing.endsWith('\n')) existing += '\n';
+    await replaceFile(file, `${existing}${serialized}\n`);
+    const records = await readJsonl(file);
+    if (JSON.stringify(records.at(-1)) !== JSON.stringify(value)) throw new Error(`Persistence verification failed for ${path.basename(file)}.`);
   }));
 }
 

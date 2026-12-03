@@ -85,6 +85,15 @@ test('WhatsApp batch parsing preserves oversized offsets and filters unsupported
   assert.equal(parsed.messages[0].senderId, 'user:owner');
 });
 
+test('live adapter normalization does not fabricate a shared cross-channel idempotency key', () => {
+  const telegram = normalizeTelegramUpdate({ update_id: 6, message: { text: 'Synthetic request', from: { id: 42 }, chat: { id: 42, type: 'private' } } });
+  const whatsapp = normalizeWhatsAppBatch({ entry: [{ changes: [{ value: { messages: [
+    { id: 'synthetic-w', from: 'user:owner', type: 'text', text: { body: 'Synthetic request' } }
+  ] } }] }] }).messages[0];
+  assert.equal(telegram.idempotencyKey, undefined);
+  assert.equal(whatsapp.idempotencyKey, undefined);
+});
+
 test('WhatsApp client isolates bearer authentication and sends replies to the configured creator', async () => {
   const requests = [];
   const client = createWhatsAppClient({

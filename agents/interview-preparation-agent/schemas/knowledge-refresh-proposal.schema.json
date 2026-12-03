@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-factory.local/interview-preparation/knowledge-refresh-proposal.schema.json",
+  "title": "Optional Knowledge Refresh Proposal",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "campaign_id", "as_of", "requirement_targets", "resource_targets", "automatic_actions"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "id": { "type": "string", "pattern": "^knowledge-refresh_[0-9a-f-]{36}$" },
+    "campaign_id": { "type": "string", "pattern": "^campaign_[0-9a-f-]{36}$" },
+    "as_of": { "type": "string", "format": "date-time" },
+    "requirement_targets": {
+      "type": "array", "maxItems": 100,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["requirement_id", "reason", "next_action"],
+        "properties": {
+          "requirement_id": { "type": "string", "pattern": "^requirement_[0-9a-f-]{36}$" },
+          "reason": { "type": "string", "minLength": 1, "maxLength": 500 },
+          "next_action": { "const": "owner_should_reverify_source" }
+        }
+      }
+    },
+    "resource_targets": {
+      "type": "array", "maxItems": 100,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["resource_id", "reason", "next_action"],
+        "properties": {
+          "resource_id": { "type": "string", "pattern": "^resource_[0-9a-f-]{36}$" },
+          "reason": { "type": "string", "minLength": 1, "maxLength": 500 },
+          "next_action": { "const": "owner_may_run_confirmed_resource_refresh" }
+        }
+      }
+    },
+    "automatic_actions": { "type": "array", "maxItems": 0 }
+  }
+}

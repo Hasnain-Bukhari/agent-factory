@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { retrieveSelectiveContext } from '../src/selective-retrieval.mjs';
 import { initializeAssessmentRegistry, previewAssessment, saveAssessment } from '../src/assessments.mjs';
 import {
   initializeAssessmentEvidenceRegistry, previewAssessmentEvidence, saveAssessmentEvidence
@@ -96,6 +97,11 @@ test('supports every preparation module independently and in one bounded diagnos
     if (index === 0) assert.equal((await submitDiagnosticResponse(state.practiceFile, started.session.id, input)).status, 'already_submitted');
   }
   const completed = await completeDiagnostic(state.practiceFile, started.session.id, { at: '2026-12-02T10:00:00.000Z' });
+  const retrieved = await retrieveSelectiveContext(state, { at: '2026-12-03T00:00:00.000Z', modules: ['coding-and-dsa'], limits: { files: 4 } });
+  assert.equal(retrieved.sessions[0].id, started.session.id);
+  assert.ok(!JSON.stringify(retrieved).includes('Raw synthetic response'));
+  assert.equal((await retrieveSelectiveContext(state, { at: '2027-12-03T00:00:00.000Z', limits: { files: 4 } })).sessions.length, 0);
+  assert.equal((await retrieveSelectiveContext(state, { at: '2026-12-03T00:00:00.000Z', stages: ['Other'], limits: { files: 4 } })).sessions.length, 0);
   assert.equal(completed.session.responses.length, 8);
   assert.deepEqual(Object.keys(completed.session.responses[0]).sort(), ['exercise_id', 'id', 'idempotency_key', 'raw_response', 'submitted_at']);
   assert.equal(await readFile(state.competencyFile, 'utf8'), beforeCompetencies);

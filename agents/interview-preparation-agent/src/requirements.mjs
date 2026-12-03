@@ -348,6 +348,7 @@ async function auditMutation(file, action, targetType, targetId, occurredAt, det
 }
 
 async function updateValidatedRegistry(file, competencyFile, update) {
+  await readJsonl(auditFileFor(file));
   const ids = await knownCompetencies(competencyFile);
   return updateJson(file, defaultRequirementRegistry(), current => {
     const registry = migrateRequirementRegistry(current, ids);

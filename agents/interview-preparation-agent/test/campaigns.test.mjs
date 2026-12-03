@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { retrieveSelectiveContext } from '../src/selective-retrieval.mjs';
 import {
   campaignRegistryFile,
   createCampaign,
@@ -85,6 +86,15 @@ test('initializes an empty versioned campaign registry', async t => {
   assert.deepEqual(registry.campaigns, []);
 });
 
+test('rejects a known unreadable audit log before changing the campaign registry', async t => {
+  const { memoryDir, competencyFile, competency, requirementFile, general, campaignFile } = await fixture(t);
+  await mkdir(path.join(memoryDir, 'campaign-audit.jsonl'));
+  await assert.rejects(createCampaign(campaignFile, competencyFile, requirementFile,
+    campaignInput('general', [], [general.id], [competency.id])));
+  const registry = await readCampaignRegistry(campaignFile, competencyFile, requirementFile);
+  assert.equal(registry.campaigns.length, 0);
+});
+
 test('enforces general, single-company, and multi-company scope invariants', async t => {
   const { competencyFile, competency, requirementFile, general, alpha, beta, campaignFile } = await fixture(t);
   await assert.rejects(createCampaign(campaignFile, competencyFile, requirementFile,
@@ -127,6 +137,64 @@ test('keeps campaign views isolated while exposing genuine shared work', async t
     { company: 'Synthetic Alpha', requirement_ids: [alpha.id], competency_ids: [competency.id] },
     { company: 'Synthetic Beta', requirement_ids: [beta.id], competency_ids: [competency.id] }
   ]);
+});
+
+test('explicit campaign views remain isolated through completion, reopening, and archival', async t => {
+  const { competencyFile, competency, requirementFile, alpha, beta, campaignFile } = await fixture(t);
+  const selected = await createCampaign(campaignFile, competencyFile, requirementFile,
+    campaignInput('single_company', ['Synthetic Alpha'], [alpha.id], [competency.id]));
+  const unrelated = await createCampaign(campaignFile, competencyFile, requirementFile,
+    campaignInput('single_company', ['Synthetic Beta'], [beta.id], [competency.id]));
+  const transition = (campaign, status, options = {}) =>
+    transitionCampaign(campaignFile, competencyFile, requirementFile, campaign.id, status, options);
+  const assertSelectedView = async status => {
+    const view = await getCampaignView(campaignFile, competencyFile, requirementFile, selected.id);
+    assert.equal(view.campaign.status, status);
+    assert.deepEqual(view.requirements.map(item => item.id), [alpha.id]);
+    assert.ok(!JSON.stringify(view).includes(beta.id));
+    assert.ok(!JSON.stringify(view).includes(unrelated.id));
+  };
+
+  await transition(selected, 'active');
+  await transition(unrelated, 'active');
+  await assertSelectedView('active');
+  await transition(selected, 'completed');
+  await assertSelectedView('completed');
+  await transition(selected, 'active');
+  await assertSelectedView('active');
+  await transition(selected, 'archived', { confirmed: true });
+  await assertSelectedView('archived');
+  assert.deepEqual((await listCampaigns(campaignFile, competencyFile, requirementFile)).map(item => item.id), [unrelated.id]);
+  await assert.rejects(transition(selected, 'active'), /cannot transition from archived to active/);
+});
+
+test('bounded retrieval selects only the intended campaign across lifecycle transitions', async t => {
+  const state = await fixture(t);
+  const { campaignFile, competencyFile, requirementFile, competency, alpha, beta } = state;
+  const selected = await createCampaign(campaignFile, competencyFile, requirementFile, campaignInput('single_company', ['Synthetic Alpha'], [alpha.id], [competency.id]));
+  const other = await createCampaign(campaignFile, competencyFile, requirementFile, campaignInput('single_company', ['Synthetic Beta'], [beta.id], [competency.id]));
+  const files = { campaignFile, competencyFile, requirementFile };
+  const retrieve = options => retrieveSelectiveContext(files, { limits: { files: 3, records: 10, excerpt_chars: 8 }, ...options });
+  await transitionCampaign(campaignFile, competencyFile, requirementFile, selected.id, 'active');
+  let result = await retrieve({});
+  assert.equal(result.campaign.id, selected.id);
+  assert.equal(result.files_read, 3);
+  assert.equal(result.requirements[0].text.length, 8);
+  assert.ok(!JSON.stringify(result).includes(beta.id));
+  assert.equal((await retrieve({ modules: ['system-design'] })).requirements.length, 0);
+  assert.equal((await retrieve({ stages: ['Other stage'] })).requirements.length, 0);
+  assert.equal((await retrieve({ limits: { files: 3, records: 1 } })).competencies.length, 0);
+  await transitionCampaign(campaignFile, competencyFile, requirementFile, other.id, 'active');
+  await assert.rejects(retrieve({}), /exactly one campaign/);
+  await transitionCampaign(campaignFile, competencyFile, requirementFile, selected.id, 'completed');
+  assert.equal((await retrieve({})).campaign.id, other.id);
+  assert.equal((await retrieve({ campaign_id: selected.id })).campaign.status, 'completed');
+  await transitionCampaign(campaignFile, competencyFile, requirementFile, selected.id, 'active');
+  assert.equal((await retrieve({ campaign_id: selected.id })).campaign.status, 'active');
+  await transitionCampaign(campaignFile, competencyFile, requirementFile, selected.id, 'archived', { confirmed: true });
+  assert.equal((await retrieve({ campaign_id: selected.id })).campaign.status, 'archived');
+  await assert.rejects(retrieve({ limits: { files: 8 } }), /files limit/);
+  await assert.rejects(retrieve({ campaign_id: '../other' }), /Campaign ID/);
 });
 
 test('resolves corrected requirement links and surfaces removed links as unavailable', async t => {

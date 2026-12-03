@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -64,6 +64,13 @@ test('initializes an empty versioned requirement registry', async t => {
   assert.equal(registry.version, 2);
   assert.deepEqual(registry.requirements, []);
   assert.deepEqual(registry.conflicts, []);
+});
+
+test('rejects a known unreadable audit log before saving a requirement', async t => {
+  const { memoryDir, competencyFile, competency, registryFile } = await fixture(t);
+  await mkdir(path.join(memoryDir, 'requirement-audit.jsonl'));
+  await assert.rejects(addRequirement(registryFile, competencyFile, requirementInput(competency.id)));
+  assert.deepEqual((await readRequirementRegistry(registryFile, competencyFile)).requirements, []);
 });
 
 test('consolidates genuine overlap without erasing company-specific variants or provenance', async t => {

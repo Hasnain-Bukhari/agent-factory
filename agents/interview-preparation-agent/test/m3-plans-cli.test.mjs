@@ -50,6 +50,9 @@ test('M3 planning and M4 diagnostic/mock CLI preserve reviewed proposals, confir
     name: 'Synthetic combined campaign', type: 'multi_company', companies: ['Synthetic Alpha', 'Synthetic Beta'],
     role: 'Backend Engineer', level: 'Senior', requirement_ids: [alpha.id, beta.id], competency_ids: [competency.id]
   })]);
+  for (const [value, prefix] of [[competency.id, 'competency'], [alpha.id, 'requirement'], [beta.id, 'requirement'], [campaign.id, 'campaign']]) {
+    assert.match(value, new RegExp(`^${prefix}_[0-9a-f-]{36}$`));
+  }
   await run(memoryDir, ['campaign:transition', '--id', campaign.id, '--status', 'active']);
   const proposal = await run(memoryDir, ['plan:preview', '--json', JSON.stringify({
     title: 'Synthetic CLI plan', campaign_ids: [campaign.id],
@@ -71,6 +74,7 @@ test('M3 planning and M4 diagnostic/mock CLI preserve reviewed proposals, confir
     return true;
   });
   const saved = await run(memoryDir, ['plan:save', '--json', JSON.stringify(proposal), '--confirm']);
+  assert.match(proposal.id, /^proposal_[0-9a-f-]{36}$/);
   assert.equal(saved.status, 'saved');
   assert.equal((await run(memoryDir, ['plan:view', '--id', proposal.plan_id])).proposal.id, proposal.id);
   assert.equal((await run(memoryDir, ['plan:list'])).length, 1);
@@ -192,6 +196,8 @@ test('M3 planning and M4 diagnostic/mock CLI preserve reviewed proposals, confir
   assert.equal((await run(memoryDir, ['assessment:evidence:list', '--assessment', assessment.id])).length, 1);
   assert.deepEqual((await run(memoryDir, ['assessment:evidence:audit'])).map(item => item.action), ['assessment_evidence.approved']);
   const projectedEvidence = evidenceProposal.evidence_items[0];
+  assert.match(mockSession.id, /^mock-session_[0-9a-f-]{36}$/);
+  assert.match(projectedEvidence.id, /^evidence_[0-9a-f-]{36}$/);
   const proficiency = await run(memoryDir, ['competency:proficiency', '--id', competency.id, '--json', JSON.stringify({
     level: 'evidence_limited', basis_evidence_ids: [projectedEvidence.id],
     uncertainty: 'One approved synthetic mock assessment.', expires_at: projectedEvidence.expires_at
@@ -207,6 +213,7 @@ test('M3 planning and M4 diagnostic/mock CLI preserve reviewed proposals, confir
       from_stage: 'Technical interview', to_stage: 'Final conversation'
     }]
   })]);
+  assert.match(feedback.feedback_id, /^feedback_[0-9a-f-]{36}$/);
   await assert.rejects(run(memoryDir, ['feedback:save', '--json', JSON.stringify(feedback)]), error => {
     assert.match(error.stderr, /explicit owner confirmation/);
     return true;
@@ -215,6 +222,31 @@ test('M3 planning and M4 diagnostic/mock CLI preserve reviewed proposals, confir
   assert.equal((await run(memoryDir, ['feedback:list', '--campaign', campaign.id, '--type', 'stage_change'])).length, 1);
   assert.equal((await run(memoryDir, ['feedback:view', '--id', feedback.feedback_id])).proposal.company, 'Synthetic Alpha');
   assert.deepEqual((await run(memoryDir, ['feedback:audit'])).map(item => item.action), ['interview_feedback.approved']);
+  assert.equal((await run(memoryDir, ['feedback:inference:registry'])).version, 1);
+  const inference = await run(memoryDir, ['feedback:inference:preview', '--json', JSON.stringify({
+    feedback_id: feedback.feedback_id,
+    inferences: [{
+      statement: 'The reported next stage may require additional final-conversation preparation.',
+      evidence_refs: [{
+        entry_id: feedback.entries[0].id,
+        excerpt: 'final conversation next'
+      }],
+      uncertainty: 'The entry does not describe the final conversation format.',
+      confidence: 'medium'
+    }]
+  })]);
+  await assert.rejects(run(memoryDir, ['feedback:inference:save', '--json', JSON.stringify(inference)]), error => {
+    assert.match(error.stderr, /explicit owner confirmation/);
+    return true;
+  });
+  assert.equal((await run(memoryDir, ['feedback:inference:save', '--json', JSON.stringify(inference), '--confirm'])).status, 'saved');
+  assert.equal((await run(memoryDir, ['feedback:inference:list', '--feedback', feedback.feedback_id])).length, 1);
+  const classified = await run(memoryDir, ['feedback:classified-view', '--id', feedback.feedback_id]);
+  assert.equal(classified.raw_entries.length, 1);
+  assert.equal(classified.facts.length, 1);
+  assert.deepEqual(classified.recollections, []);
+  assert.equal(classified.inferences[0].classification, 'agent_inference');
+  assert.deepEqual((await run(memoryDir, ['feedback:inference:audit'])).map(item => item.action), ['feedback_inference.approved']);
   assert.equal((await run(memoryDir, ['adaptation:registry'])).version, 1);
   const adaptationInput = {
     feedback_id: feedback.feedback_id, title: 'Synthetic CLI adaptation', actions: [{
@@ -235,4 +267,13 @@ test('M3 planning and M4 diagnostic/mock CLI preserve reviewed proposals, confir
   assert.equal((await run(memoryDir, ['adaptation:plan-changes'])).length, 1);
   assert.equal((await run(memoryDir, ['adaptation:list', '--status', 'rejected', '--feedback', feedback.feedback_id])).length, 1);
   assert.deepEqual((await run(memoryDir, ['adaptation:audit'])).map(item => item.action), ['adaptation.rejected', 'adaptation.accepted']);
+  const context = await run(memoryDir, ['context:retrieve', '--json', JSON.stringify({
+    campaign_id: campaign.id, query: 'final conversation', at: '2027-01-01T00:00:00.000Z',
+    limits: { files: 7, records: 40, excerpt_chars: 100, age_days: 60 }
+  })]);
+  assert.equal(context.campaign.id, campaign.id);
+  assert.ok(context.requirements.some(item => item.id === alpha.id));
+  assert.ok(context.sessions.some(item => item.id === mockSession.id));
+  assert.ok(context.notes.some(item => item.id === feedback.entries[0].id));
+  assert.ok(!JSON.stringify(context).includes('Raw synthetic mock response.'));
 });

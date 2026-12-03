@@ -144,7 +144,7 @@ function renderEvening(date, programs) {
   return message;
 }
 
-export function createAutomationService({ files, programs, provider, profile, now = () => new Date(), deliveryChannel = null, deliveryOwnerId = null }) {
+export function createAutomationService({ files, programs, provider, profile, now = () => new Date(), deliveryChannel = null, deliveryOwnerId = null, lesson = null }) {
   if (!files?.automationFile || !files?.programsDir) throw new Error('Automation storage paths are required.');
   if (!programs?.list || !programs?.read) throw new Error('Program storage is required for automation.');
 
@@ -164,8 +164,61 @@ export function createAutomationService({ files, programs, provider, profile, no
         combined_daily_minutes: input.combined_daily_minutes === undefined ? current.config.combined_daily_minutes : budgetValue(input.combined_daily_minutes)
       };
       if (timeMinutes(config.evening_time) <= timeMinutes(config.agenda_time)) throw new Error('evening_time must be later than agenda_time.');
-      return { ...current, config };
+      const lesson_schedules = input.enabled === false ? Object.fromEntries(Object.entries(current.lesson_schedules || {}).map(([id, schedule]) => [id, { ...schedule, enabled: false }])) : current.lesson_schedules;
+      return { ...current, config, ...(lesson_schedules ? { lesson_schedules } : {}) };
     });
+  }
+
+  async function beginLessonSetup(programId) {
+    const program = await programs.read(programId);
+    if (program.status !== 'active') throw new Error('Only active programs can be scheduled.');
+    await updateJson(files.automationFile, defaultState(), current => ({ ...current, pending_lesson_setup: program.id }));
+  }
+
+  async function configureLesson(date, time) {
+    requiredTime(time, 'lesson time');
+    const parsed = new Date(`${date}T00:00:00Z`);
+    if (!DATE.test(date) || Number.isNaN(parsed.valueOf()) || parsed.toISOString().slice(0, 10) !== date) throw new Error('Start date must be a valid YYYY-MM-DD date.');
+    const current = await readState();
+    if (!current.pending_lesson_setup) throw new Error('Choose a program first with /daily setup PROGRAM.');
+    const program = await programs.read(current.pending_lesson_setup);
+    if (program.status !== 'active') throw new Error('Only active programs can be scheduled.');
+    await updateJson(files.automationFile, defaultState(), state => ({ ...state, pending_lesson_setup: null, lesson_schedules: { ...(state.lesson_schedules || {}), [program.id]: { start_date: date, time, enabled: true } } }));
+    return program;
+  }
+
+  async function tickLessons(state, local, at, timezone, deliver, preview) {
+    for (const [id, schedule] of Object.entries(state.lesson_schedules || {})) {
+      if (!schedule.enabled || local.date < schedule.start_date || local.minutes < timeMinutes(schedule.time) || local.minutes > timeMinutes(schedule.time) + MAX_AGENDA_CATCHUP_MINUTES) continue;
+      const program = await programs.read(id);
+      if (program.status !== 'active') continue;
+      const pending = program.daily_tasks.filter(task => task.status === 'pending');
+      if (!pending.length) continue;
+      const day = Math.min(...pending.map(task => task.day_number));
+      if (program.daily_tasks.some(task => task.day_number < day && task.completed_at && dayInTimezone(task.completed_at, local.date, timezone))) continue;
+      const key = `${local.date}:lesson:${id}`;
+      const existing = (await readState()).jobs[key];
+      if (existing?.status === 'sent' || existing?.status === 'delivery_unknown' || existing?.status === 'skipped') continue;
+      if (!existing?.snapshot) {
+        if (existing?.status === 'failed' && (existing.attempts >= MAX_ATTEMPTS || (existing.retry_after && at.valueOf() < Date.parse(existing.retry_after)))) continue;
+        try {
+          if (typeof lesson !== 'function') throw new Error('Daily lesson generation is unavailable.');
+          const message = await lesson(id, day);
+          await updateJson(files.automationFile, defaultState(), current => ({ ...current, jobs: { ...current.jobs, [key]: current.jobs[key]?.snapshot ? current.jobs[key] : { key, kind: 'lesson', date: local.date, status: 'pending', attempts: 0, snapshot: { message, day_number: day, program_id: id }, created_at: at.toISOString() } } }));
+        } catch (error) {
+          await updateJson(files.automationFile, defaultState(), current => {
+            const prior = current.jobs[key] || { key, kind: 'lesson', date: local.date, attempts: 0, snapshot: null, created_at: at.toISOString() };
+            const attempts = Math.min(prior.attempts + 1, MAX_ATTEMPTS);
+            return { ...current, jobs: { ...current.jobs, [key]: { ...prior, status: 'failed', attempts, retry_after: new Date(at.valueOf() + RETRY_DELAYS_MS[attempts - 1]).toISOString(), last_error: String(error?.message || error).slice(0, MAX_ERROR) } } };
+          });
+          return { status: 'failed', date: local.date };
+        }
+      }
+      if (preview) return { status: 'due', date: local.date, job: (await readState()).jobs[key] };
+      if (typeof deliver !== 'function') throw new Error('A delivery function is required for a scheduled send.');
+      return (await deliverJob(key, deliver)) || { status: (await readState()).jobs[key]?.status || 'not_due', date: local.date };
+    }
+    return null;
   }
 
   async function setDeliveryTarget(channel, targetId, ownerId = targetId) {
@@ -381,12 +434,15 @@ export function createAutomationService({ files, programs, provider, profile, no
     const at = now();
     const local = localParts(at, timezone);
     const state = await readState();
-    if (!state.config.enabled) return { status: 'disabled', date: local.date };
+    if (!state.config.enabled && !Object.values(state.lesson_schedules || {}).some(item => item.enabled)) return { status: 'disabled', date: local.date };
     const configuredChannel = state.config.delivery_channel || (state.config.chat_id ? 'telegram' : null);
     if (!state.config.chat_id) return { status: 'waiting_for_owner_chat', date: local.date };
     if (deliveryChannel && configuredChannel !== deliveryChannel) return { status: 'inactive_delivery_channel', channel: configuredChannel, date: local.date };
     if (deliveryOwnerId != null && (state.config.chat_id !== String(deliveryOwnerId) || state.config.delivery_owner_id !== String(deliveryOwnerId))) return { status: 'waiting_for_owner_chat', date: local.date };
     await reconcileStaleClaims(at);
+    const lessonResult = await tickLessons(state, local, at, timezone, deliver, preview);
+    if (lessonResult) return lessonResult;
+    if (!state.config.enabled) return { status: 'not_due', date: local.date };
     const agendaDue = timeMinutes(state.config.agenda_time);
     const eveningDue = timeMinutes(state.config.evening_time);
     let key = null;
@@ -435,5 +491,5 @@ export function createAutomationService({ files, programs, provider, profile, no
     }));
   }
 
-  return { configure, setDeliveryTarget, setDeliveryChat, claimChannelUpdate, finishChannelUpdate, setChannelCursor, claimTelegramUpdate, finishTelegramUpdate, status: readState, agendaFor, eveningFor, tick, activity, recordClosure, localDate: async () => localParts(now(), timezoneValue((await profile()).timezone)).date };
+  return { configure, beginLessonSetup, configureLesson, setDeliveryTarget, setDeliveryChat, claimChannelUpdate, finishChannelUpdate, setChannelCursor, claimTelegramUpdate, finishTelegramUpdate, status: readState, agendaFor, eveningFor, tick, activity, recordClosure, localDate: async () => localParts(now(), timezoneValue((await profile()).timezone)).date };
 }

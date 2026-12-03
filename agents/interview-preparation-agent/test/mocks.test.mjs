@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { retrieveSelectiveContext } from '../src/selective-retrieval.mjs';
 import {
   initializeAssessmentRegistry, listAssessmentAudit, listAssessments, previewAssessment, saveAssessment
 } from '../src/assessments.mjs';
@@ -131,6 +132,10 @@ test('runs a full mock transcript while keeping interviewer behavior and rubric 
     }, { at: `2026-12-02T06:${31 + index * 2}:00.000Z` });
   }
   const completed = await completeMock(state.mockFile, started.session.id, { at: '2026-12-02T06:40:00.000Z' });
+  const context = await retrieveSelectiveContext(state, { at: '2026-12-03T00:00:00.000Z', limits: { files: 5 } });
+  assert.ok(context.sessions.some(item => item.id === started.session.id && item.kind === 'mock'));
+  assert.ok(!JSON.stringify(context).includes('Raw synthetic candidate response'));
+  assert.equal((await retrieveSelectiveContext(state, { at: '2026-12-03T00:00:00.000Z', stages: ['Other'], limits: { files: 5 } })).sessions.length, 0);
   assert.equal(completed.session.status, 'completed');
   assert.equal(completed.session.turns[1].content, 'Raw synthetic candidate response 0.');
   assert.equal(await readFile(state.competencyFile, 'utf8'), before);

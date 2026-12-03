@@ -145,6 +145,12 @@ Complete one milestone at a time. Each milestone must work before moving to the 
 
 **Actual progress (2026-11-29):** Implemented the internal normalized channel boundary, strict Telegram private-owner validation, WhatsApp creator validation, separate transport replay/cursor state, opaque WhatsApp offsets, selected-channel automation, native process lifecycle commands and Keychain credential lookup. One consolidated smoke suite keeps eight essential scenarios covering persistence, isolation, grounding, tutoring state, notes, scheduling, concurrency, authorization and the complete channel matrix. Module syntax, CLI help and the smoke suite pass. No dependency, database, OpenAI API key, shared runtime or Finance OS change was introduced. Live Telegram and WhatsApp delivery require the owner's credentials and remain the only channel blockers.
 
+### Owner-approved daily lesson delivery
+
+- Ask for each plan's start date and delivery time, including a setup path for existing plans.
+- Send the complete current-day lesson on schedule for each active plan; repeat until explicit day completion and advance no earlier than the next local day.
+- Persist independent program schedules, retain channel isolation and bounded delivery recovery, and verify with synthetic multi-program tests.
+
 ## 5. Skill quality standard
 
 The eight planned skills are: learning-architect, deep-research, content-intelligence, personal-tutor, knowledge-assessment, knowledge-consolidation, memory-intelligence and learning-management.

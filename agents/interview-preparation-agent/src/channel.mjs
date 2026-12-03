@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { identityRequest } from './agent.mjs';
 import {
   claimTransportMessage,
   finishTransportMessage,
@@ -6,6 +8,8 @@ import {
 
 const CHANNELS = new Set(['telegram', 'whatsapp']);
 const FAILURE_REPLY = 'I could not complete that request. Nothing was reported as completed; please send a new message to retry.';
+const OWNER_REQUEST_PREFIX = /^\[request(?:\b|:)/i;
+const OWNER_REQUEST = /^\[request:([A-Za-z0-9][A-Za-z0-9._-]{0,79})\]\s+([\s\S]+)$/i;
 
 function boundedText(value, label, maximum) {
   if (typeof value !== 'string') throw new TypeError(`${label} must be text.`);
@@ -59,6 +63,26 @@ export function createChannelBoundary({
     if (envelope.channel !== channel) return { accepted: false, reason: 'wrong_channel' };
     if (envelope.senderId !== authorizedOwner || envelope.conversationId !== authorizedConversation) {
       return { accepted: false, reason: 'unauthorized' };
+    }
+
+    // Parse only after owner authentication. Keys deliberately share one local
+    // owner namespace across channels, while their message replay state remains separate.
+    if (OWNER_REQUEST_PREFIX.test(envelope.text)) {
+      const request = OWNER_REQUEST.exec(envelope.text);
+      if (!request || !request[2].trim() || envelope.idempotencyKey !== null) return { accepted: false, reason: 'invalid_request_key' };
+      envelope.idempotencyKey = `owner-request:${request[1]}`;
+      envelope.text = request[2].trim();
+    }
+
+    // Conversational renames are the only channel mutation. Deduplicate the
+    // same rename across channels for a short window even without an owner key.
+    if (envelope.idempotencyKey === null) {
+      const identity = identityRequest(envelope.text);
+      if (identity && identity.kind !== 'get') {
+        const normalized = identity.kind === 'set' ? identity.name.toLocaleLowerCase('en') : '';
+        const digest = createHash('sha256').update(`${identity.kind}\0${normalized}`).digest('hex');
+        envelope.idempotencyKey = `auto-identity:${digest}`;
+      }
     }
 
     const claim = await claimTransportMessage(stateFile, envelope);

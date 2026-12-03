@@ -1,14 +1,14 @@
 # Interview Preparation Agent
 
-Interview Preparation Agent is a planned local, single-user companion for evidence-backed technical and behavioral interview preparation. It will support general preparation, one company, or several simultaneous company processes while sharing common work and preserving company-specific requirements, stages, timelines, notes, and feedback.
+Interview Preparation Agent is a local, single-user companion for evidence-backed technical and behavioral interview preparation. It supports general, single-company, and multi-company preparation while sharing common work and preserving company-specific requirements and feedback.
 
 ## Current status
 
-M1 through M4 and the first two M5 slices are implemented and synthetically verified. The runtime supports general, single-company, and multi-company campaign lifecycles with strict scope isolation, shared-work views, correction-aware requirement links, confirmed archival, and audit history. Owner-selected versioned requirement packets can be imported with explicit local competency bindings, strict validation, idempotent replay, and tamper detection. It can preview a bounded, evidence-aware preparation-plan proposal without persistence and save that exact reviewed proposal only after explicit confirmation. Public learning-resource candidates can be safely inspected, cited, assigned to approved plan tasks, stored with freshness metadata, and explicitly refreshed. Approved plans remain immutable while a separate progress history records completion, deferral, reopening, and remaining effort. Combined schedules deduplicate genuinely shared preparation, and unfinished work moves only through a fresh, deadline-safe proposal confirmed by the owner. Module-aware exercises and bounded diagnostics cover all eight preparation modules. Reviewed one-question and full-session mock configurations preserve raw transcripts while keeping interviewer behavior separate from immutable rubric definitions. Completed diagnostics and mocks can be assessed against a separate rubric using exact stored excerpts, explicit uncertainty, runtime-calculated weighted scores, and confirmed immutable findings. Approved findings can then be projected into competency evidence through another exact, confirmed proposal. Proficiency remains a separate update and can improve only from active, non-stale, non-low-confidence observed evidence with a matching source and reference. Actual interview debriefs preserve separately typed recollection, direct feedback, outcomes, and interview-stage changes with exact wording and provenance through a confirmed immutable record. Feedback-linked plan and strategy adaptations now require exact entry citations and an explicitly confirmed accept or reject decision. Only accepted actions enter effective overlay state; rejected proposals remain traceable without changing it. Background automation, scheduled refresh, and later roadmap capabilities remain unavailable.
+M0 through M7 have synthetic acceptance evidence. The local command line supports requirements, campaigns, planning, resources, practice, mocks, assessment, feedback, adaptation, and reliability review. Read-only chat answers general and explicitly selected campaign questions; structured preparation changes use reviewed local commands. Telegram and WhatsApp adapters have synthetic boundary tests, but live account delivery has not been verified.
 
-See `ROADMAP.md` for the governing sequence and `ACCEPTANCE.md` for verification requirements.
+Registry and audit files are separate writes. A failed or interrupted command can leave a valid registry change without its audit entry; inspect state before retrying. See `ACCEPTANCE.md` for evidence and `ROADMAP.md` for the completed milestones.
 
-## Intended capabilities
+## Supported capabilities
 
 - Owner-configurable agent identity that remains separate from user and channel identity.
 - General, single-company, and multi-company preparation campaigns.
@@ -21,19 +21,17 @@ See `ROADMAP.md` for the governing sequence and `ACCEPTANCE.md` for verification
 - Reviewable adaptations from observed performance and actual interview feedback.
 - Private local use with optional owner-only Telegram and WhatsApp adapters.
 
-These are roadmap commitments, not claims of currently implemented functionality.
-
 ## Product boundaries
 
 The agent prepares the owner for interviews. It does not discover jobs, submit or track applications, negotiate offers, predict hiring outcomes, impersonate the owner, or provide covert answers during a live interview or assessment.
 
 It remains independent from every other agent. It can import an owner-selected, schema-validated requirement packet from an explicitly supplied file, but it never discovers, reads, or writes another agent's memory.
 
-## Planned operating model
+## Operating model
 
-The standalone runtime will use native Node.js 22 and agent-local JSON, JSONL, and Markdown storage. Codex CLI saved-login inference will sit behind an agent-local provider interface. The runtime—not model output or a skill—will own validation, persistence, authentication, idempotency, and confirmation.
+The standalone runtime uses native Node.js 22 and agent-local JSON, JSONL, and Markdown storage. Codex CLI saved-login inference sits behind an agent-local provider interface. The runtime owns validation, persistence, authentication, idempotency, and confirmation.
 
-Private runtime data will live under this agent's ignored `memory/` namespace. Credentials will remain outside the repository in an approved secret store. Development and tests use only synthetic candidates, companies, requirements, responses, feedback, and outcomes.
+Private runtime data lives under this agent's ignored `memory/` namespace. Channel credentials remain outside the repository in macOS Keychain. Development and tests use only synthetic candidates, companies, requirements, responses, feedback, and outcomes.
 
 ## Current development commands
 
@@ -174,7 +172,7 @@ node interview-preparation.mjs diagnostic:view --session session_STABLE_ID
 node interview-preparation.mjs practice:audit
 ```
 
-The runtime stores the submitted response verbatim and idempotently. Completion requires one response for every selected exercise, but it performs no scoring, feedback analysis, evidence creation, proficiency update, or mastery inference. Those remain later M4 slices.
+The runtime stores the submitted response verbatim and idempotently. Completion requires one response for every selected exercise, but it performs no scoring, feedback analysis, evidence creation, proficiency update, or mastery inference. Assessment and evidence projection are separate steps described below.
 
 Mock rubrics are immutable definitions with explicit modules, observable dimensions, weights totaling 100, and anchored scales. Creating a rubric does not score any response:
 
@@ -237,6 +235,18 @@ node interview-preparation.mjs feedback:audit
 
 The company must belong to the selected company campaign, and saving fails if that campaign changed after preview. Exact replay is idempotent. A stage-change entry records interview-process history only; it does not change campaign lifecycle status. Saving the debrief does not revise plans or strategy and does not create competency evidence or update proficiency.
 
+Agent interpretation is stored separately from the immutable debrief. Every inference requires exact excerpts from approved raw entries plus explicit uncertainty and confidence, and saving requires confirmation:
+
+```sh
+node interview-preparation.mjs feedback:inference:preview --input synthetic-inferences.json
+node interview-preparation.mjs feedback:inference:save --input reviewed-inferences.json --confirm
+node interview-preparation.mjs feedback:inference:list --feedback feedback_STABLE_ID
+node interview-preparation.mjs feedback:classified-view --id feedback_STABLE_ID
+node interview-preparation.mjs feedback:inference:audit
+```
+
+The classified view exposes raw entries unchanged, sourced facts separately from owner recollections, and confirmed items explicitly labeled `agent_inference`. An inference never becomes direct feedback, an outcome, competency evidence, proficiency, or an accepted adaptation by itself.
+
 Adaptation proposals cite exact entries from a confirmed debrief. Plan actions must reference an approved plan and its existing tasks; strategy actions remain separate. Review and explicitly accept or reject the entire proposal:
 
 ```sh
@@ -270,6 +280,30 @@ node interview-preparation.mjs resource:audit
 
 Approval requires an unused matching inspection receipt plus active campaign, approved plan, task, requirement, competency, and module links. A refresh reuses the canonical public URL and also requires confirmation. Failed refreshes retain the last successful citation and inspection, record the current access failure honestly, and never claim fresh access. Refresh policies can be queried, but this slice does not run refreshes automatically or schedule them.
 
+Reliability review is deterministic and read-only. It considers only one selected active or paused campaign, reports prolonged inactivity and stale competency evidence without deleting it or changing proficiency, and identifies expired requirement provenance and resources whose configured refresh is due:
+
+```sh
+node interview-preparation.mjs reliability:review --campaign campaign_STABLE_ID --inactivity-days 30 --at 2027-02-15T00:00:00.000Z
+node interview-preparation.mjs reassessment:preview --input synthetic-reassessment.json
+node interview-preparation.mjs knowledge-refresh:preview --input synthetic-knowledge-refresh.json
+```
+
+A reassessment preview selects existing campaign exercises within explicit competency and minute limits and returns a normal diagnostic proposal nested in the result. Starting that diagnostic still uses `diagnostic:start --confirm`. A knowledge-refresh preview performs no retrieval and has an empty automatic-action list; each suggested resource must still use `resource:refresh --confirm`, while stale requirement sources require owner re-verification. No background job, automatic downgrade, deletion, or refresh is introduced by this slice.
+
+An optional reliability schedule stores a recurring local review for one campaign. Creating it requires a campaign ID, `interval_days`, `inactivity_days`, and a future `first_due_at`; running it is owner-invoked and performs local reviews only:
+
+```sh
+node interview-preparation.mjs reliability-schedule:create --input synthetic-review-schedule.json
+node interview-preparation.mjs reliability-schedule:run --max 5
+node interview-preparation.mjs reliability-schedule:registry
+node interview-preparation.mjs reliability-schedule:disable --id review-schedule_STABLE_ID
+node interview-preparation.mjs reliability-schedule:enable --id review-schedule_STABLE_ID
+node interview-preparation.mjs reliability-schedule:recover --id review-occurrence_STABLE_ID
+node interview-preparation.mjs reliability-schedule:retry --id review-occurrence_STABLE_ID
+```
+
+Each due time is recorded once before its review, including across concurrent invocations and restarts. A run handles at most the selected limit (1–20, default 5); remaining overdue work stays visible for a later run. Failed reviews remain blocked until explicitly retried. If a process was interrupted, its `running` occurrence can be marked failed after five minutes and then retried. Recovery does not itself perform the review. These schedules do not run in the background, send notifications, or authorize source retrieval.
+
 The channel-neutral boundary accepts only a configured owner's private conversation, keeps replay cursors and message state separate by channel, routes replies back to the origin, and supports an explicit cross-channel idempotency key. Network and credential access are isolated in the optional adapters; the shared boundary itself remains transport-neutral and independently testable.
 
 ## Optional Telegram setup
@@ -298,6 +332,22 @@ The API key and creator ID are isolated in separate Keychain entries. The adapte
 
 Both configured channels can run together with `npm run channels:start` and stop with `npm run channels:stop`. Interactive replies remain on their originating channel.
 
+Channel chat answers questions and changes only the agent name; direct requests to save, delete, archive, or send receive a no-change response. Structured actions use the reviewed local commands. The channel boundary rejects retained message replays. To deduplicate an intentionally repeated request across Telegram and WhatsApp, begin both messages with the same owner-chosen key, for example `[request:prep-2026-01] Call yourself Interview Coach.` Keys are case-sensitive, start with a letter or digit, contain only letters, digits, `.`, `_`, or `-`, and have at most 80 characters. Use a new key for every distinct request: reusing a key suppresses processing even if the text differs. The prefix is removed before interpretation, and malformed prefixes are rejected. Identical conversational name changes across channels are also deduplicated for one minute without a key. Other requests need an explicit shared key for cross-channel deduplication. Retained replay and logical-request history are bounded to 500 entries per applicable collection, not an indefinite ledger. A failed or uncertain request also retains its key; inspect the outcome before issuing a new key. Synthetic tests do not establish live account connectivity or delivery.
+
+Storage reads fail closed when JSON or JSONL is corrupt, or when a primary is missing while a backup exists; they do not automatically roll back. JSONL appends also refuse corrupt or missing-backed-up logs. For a non-transport registry, stop both channels and run `node interview-preparation.mjs storage:recovery:preview --file profile.json` (replace the file name with the affected registry). Review and save the exact preview, then use `node interview-preparation.mjs storage:recovery:restore --input PREVIEW_FILE --confirm`. The backup may omit recent changes; only JSON syntax is checked, so validate the restored registry and reconcile related records before resuming. A damaged primary is preserved. Transport replay state also fails closed on structurally invalid primary data. Stop both channels, run `node interview-preparation.mjs transport:recovery:preview`, and review its warning and counts. To restore precisely that preview, run `node interview-preparation.mjs transport:recovery:restore --input PREVIEW_FILE --confirm`, using a file containing the exact preview JSON. The operation rejects a changed preview or changed source files and preserves a damaged primary separately. Reconcile recent requests, cursors, and uncertain deliveries before restarting either channel: the backup may omit them. If both transport files are absent, the runtime cannot distinguish lost state from first-time setup. A corrupted file without a valid backup fails visibly instead of being treated as empty.
+
+Registry and audit writes are separate: a command can report an error after its registry change was saved but before the audit entry was written. Inspect current state before retrying a failed or uncertain mutation; otherwise a retry can duplicate work. Transactional state-and-audit persistence is not yet implemented.
+
+## Selective context retrieval
+
+Read-only questions with recognizable planning, requirement-consolidation, diagnostic, mock, performance-analysis, resource, or debrief phrases load at most one relevant local skill. Other wording falls back to the general operating policy; skill selection does not execute structured commands or persist their results.
+
+For a read-only personalized question in local chat or a configured private channel, use `campaign:CAMPAIGN_ID How should I prepare?` with the exact campaign ID. This explicitly sends bounded excerpts from that campaign's current dated requirements and linked competencies to the configured model provider. Stale or undated requirements and expired assessed proficiency are omitted; if no current dated requirement remains, no model call is made. The reply notes that its context is limited and excludes session history and feedback. General questions do not send campaign records. The provider may process the selected private excerpts outside this machine; use this command only when that sharing is appropriate. This path cannot change campaign data or perform external actions.
+
+Use `context:retrieve --json '{"campaign_id":"CAMPAIGN_ID","query":"trade off"}'` for a read-only context preview, or call `retrieveSelectiveContext` on the agent. Omit `campaign_id` only when exactly one campaign is active; completed and archived campaigns require explicit selection. Completed campaigns can be reopened; archival is final. Optional `modules` and `stages` arrays restrict linked requirements and competencies and relevant session and resource metadata. Approved feedback is searched lexically when a query is supplied. Feedback without reliable module or stage associations is omitted when those filters are requested; unindexed Markdown notes are not searched.
+
+Limits default to seven distinct logical registries, 40 returned records, 500 characters per excerpt, and 180 days for sessions, feedback, and resource inspections. Pass `limits` with `files` (3–7), `records` (1–100), `excerpt_chars` (1–1000), or `age_days` (1–3650) to tighten or adjust them. The three core registries are always consulted, followed in order by practice, mock, feedback, and resources. Each registry is currently stored as a single JSON file, so the file limit controls which registries are consulted, not the bytes parsed within each registry. Current linked requirements and competencies are structural context and are not excluded by the age limit. The output contains session metadata, not raw transcripts; retrieval does not automatically inject results into model prompts or contact external sources.
+
 ## Development sequence
 
-Implementation follows `ROADMAP.md` strictly from M0 through M7. Work proceeds only on the first unfinished milestone, and each repository change requires an exact scope proposal and explicit owner confirmation.
+M0 through M7 are complete against the synthetic acceptance checks in `ROADMAP.md` and `ACCEPTANCE.md`. Future repository changes follow the repository's scope and confirmation rules.

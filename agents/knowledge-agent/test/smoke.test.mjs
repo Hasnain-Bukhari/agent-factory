@@ -188,6 +188,39 @@ test('fixed-duration plans expose complete days, full daily material, and input-
   assert.equal((await agent.getAgenda())[0].day_number, 2);
 });
 
+test('per-program daily lessons repeat, advance only after completion, and survive restart', async t => {
+  const memoryDir = await temporaryDirectory(t);
+  const clock = { value: '2027-08-01T08:05:00Z' };
+  const provider = model();
+  const agent = await createKnowledgeAgent(options(memoryDir, provider, clock));
+  await agent.setProfile({ timezone: 'UTC' });
+  assert.match(await agent.reply('/plan 2 | Alpha | Beginner | 30'), /When should Day 1/);
+  await agent.setAutomationDeliveryTarget('telegram', '42', '42');
+  assert.match(await agent.reply('/daily 2027-08-01 08:00'), /scheduled/);
+  await agent.reply('/plan 2 | Beta | Beginner | 30');
+  await agent.reply('/daily 2027-08-01 08:00');
+  const sent = [];
+  const deliver = async (...args) => sent.push(args[1]);
+  await agent.runScheduledJobs({ deliver });
+  await agent.runScheduledJobs({ deliver });
+  await agent.runScheduledJobs({ deliver });
+  assert.equal(sent.length, 2);
+  assert.ok(sent.every(item => item.includes('Complete material for day 1')));
+  clock.value = '2027-08-02T08:05:00Z';
+  const restarted = await createKnowledgeAgent(options(memoryDir, provider, clock));
+  await restarted.runScheduledJobs({ deliver });
+  await restarted.runScheduledJobs({ deliver });
+  assert.equal(sent.length, 4);
+  assert.ok(sent.slice(2).every(item => item.includes('Complete material for day 1')));
+  await restarted.reply('/select Alpha');
+  assert.match(await restarted.reply('completed day 1'), /complete/);
+  clock.value = '2027-08-03T08:05:00Z';
+  await restarted.runScheduledJobs({ deliver });
+  await restarted.runScheduledJobs({ deliver });
+  assert.match(sent[4], /Complete material for day 2/);
+  assert.match(sent[5], /Complete material for day 1/);
+});
+
 test('research stores program-local reviewed evidence and rejects unsafe candidates', async t => {
   const memoryDir = await temporaryDirectory(t);
   const provider = model();

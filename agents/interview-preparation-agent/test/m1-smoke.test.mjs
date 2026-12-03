@@ -8,6 +8,8 @@ import { createInterviewPreparationAgent } from '../src/agent.mjs';
 import { createChannelBoundary } from '../src/channel.mjs';
 import { createCodexProvider } from '../src/model.mjs';
 import { DEFAULT_AGENT_NAME } from '../src/profile.mjs';
+import { normalizeTelegramUpdate } from '../src/telegram.mjs';
+import { normalizeWhatsAppBatch } from '../src/whatsapp.mjs';
 
 const agentDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -105,4 +107,54 @@ test('M1 standalone foundation works across local, restart, failure, and optiona
     await failureBoundary(envelope('telegram', 't-failure', 'retry')),
     { accepted: false, reason: 'replay' }
   );
+});
+
+test('concurrent explicit cross-channel keys allow only one real identity mutation, including after restart', async t => {
+  const memoryDir = await mkdtemp(path.join(os.tmpdir(), 'interview-preparation-m7-channels-'));
+  t.after(() => rm(memoryDir, { recursive: true, force: true }));
+  const provider = { async answerGeneralQuestion() { return 'Synthetic answer.'; } };
+  const agent = await createInterviewPreparationAgent({ agentDir, memoryDir, provider });
+  let calls = 0;
+  const domain = { async reply(message) { calls++; return agent.reply(message); } };
+  const telegramReplies = [], whatsappReplies = [];
+  const telegram = createChannelBoundary({ channel: 'telegram', ownerId: '42', memoryDir, agent: domain, async sendReply(reply) { telegramReplies.push(reply); } });
+  const whatsapp = createChannelBoundary({ channel: 'whatsapp', ownerId: 'user:owner', memoryDir, agent: domain, async sendReply(reply) { whatsappReplies.push(reply); } });
+  const message = '[request:synthetic-shared] Call yourself Synthetic Coach.';
+  const telegramMessage = normalizeTelegramUpdate({ update_id: 701, message: { text: message, from: { id: 42 }, chat: { id: 42, type: 'private' } } });
+  const whatsappMessage = normalizeWhatsAppBatch({ entry: [{ changes: [{ value: { messages: [{ id: 'synthetic-w1', from: 'user:owner', type: 'text', text: { body: message } }] } }] }] }).messages[0];
+  const results = await Promise.all([
+    telegram(telegramMessage),
+    whatsapp(whatsappMessage)
+  ]);
+  assert.equal(results.filter(item => item.status === 'processed').length, 1);
+  assert.equal(results.filter(item => item.reason === 'duplicate_logical_request').length, 1);
+  assert.equal(calls, 1);
+  assert.equal(telegramReplies.length + whatsappReplies.length, 1);
+  const restarted = await createInterviewPreparationAgent({ agentDir, memoryDir, provider });
+  assert.equal((await restarted.getProfile()).agent_name, 'Synthetic Coach');
+  const restartedBoundary = createChannelBoundary({ channel: 'telegram', ownerId: '42', memoryDir, agent: restarted, async sendReply() { assert.fail('A duplicate must not send a second reply.'); } });
+  assert.equal((await restartedBoundary(envelope('telegram', 'synthetic-t2', message))).reason, 'duplicate_logical_request');
+});
+
+test('concurrent identical cross-channel renames deduplicate without an owner key', async t => {
+  const memoryDir = await mkdtemp(path.join(os.tmpdir(), 'interview-preparation-auto-identity-'));
+  t.after(() => rm(memoryDir, { recursive: true, force: true }));
+  const agent = await createInterviewPreparationAgent({ agentDir, memoryDir,
+    provider: { async answerGeneralQuestion() { return 'Synthetic answer.'; } } });
+  let mutations = 0;
+  const domain = { async reply(message) { mutations++; return agent.reply(message); } };
+  const replies = [];
+  const telegram = createChannelBoundary({ channel: 'telegram', ownerId: '42', memoryDir, agent: domain,
+    async sendReply(reply) { replies.push(reply); } });
+  const whatsapp = createChannelBoundary({ channel: 'whatsapp', ownerId: 'user:owner', memoryDir, agent: domain,
+    async sendReply(reply) { replies.push(reply); } });
+  const results = await Promise.all([
+    telegram(envelope('telegram', 'auto-t1', 'Call yourself Synthetic Coach.')),
+    whatsapp(envelope('whatsapp', 'auto-w1', 'Set your name to Synthetic Coach.'))
+  ]);
+  assert.equal(results.filter(item => item.status === 'processed').length, 1);
+  assert.equal(results.filter(item => item.reason === 'duplicate_logical_request').length, 1);
+  assert.equal(mutations, 1);
+  assert.equal(replies.length, 1);
+  assert.equal((await agent.getProfile()).agent_name, 'Synthetic Coach');
 });

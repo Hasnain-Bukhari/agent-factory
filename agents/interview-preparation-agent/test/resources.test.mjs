@@ -3,6 +3,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { retrieveSelectiveContext } from '../src/selective-retrieval.mjs';
+import { initializePracticeRegistry } from '../src/practice.mjs';
+import { initializeMockRegistry } from '../src/mocks.mjs';
+import { initializeInterviewFeedbackRegistry } from '../src/interview-feedback.mjs';
 import { createCampaign, initializeCampaignRegistry, transitionCampaign } from '../src/campaigns.mjs';
 import { createCompetency, initializeCompetencyProfile } from '../src/competencies.mjs';
 import { initializePlanRegistry, previewPreparationPlan, savePreparationPlan } from '../src/plans.mjs';
@@ -120,10 +124,16 @@ test('stores and assigns only an inspected relevant resource with citation and f
     { confirmed: true, at: '2026-12-02T06:05:00.000Z' }
   );
   assert.equal(saved.status, 'saved');
+  assert.match(saved.resource.id, /^resource_[0-9a-f-]{36}$/);
   assert.equal(saved.resource.citation.locator, 'https://docs.example.test/api');
   assert.equal(saved.resource.citation.title, 'Synthetic Official API Guide');
   assert.equal(saved.resource.access.status, 'accessible');
   assert.equal(saved.resource.freshness.refresh_after, '2027-01-01T06:00:00.000Z');
+  const files = { ...state, practiceFile: await initializePracticeRegistry(state.memoryDir), mockFile: await initializeMockRegistry(state.memoryDir), feedbackFile: await initializeInterviewFeedbackRegistry(state.memoryDir) };
+  const retrieval = { at: '2026-12-03T00:00:00.000Z', modules: ['backend-engineering'], stages: ['Technical interview'] };
+  assert.equal((await retrieveSelectiveContext(files, retrieval)).resources[0].id, saved.resource.id);
+  assert.equal((await retrieveSelectiveContext(files, { ...retrieval, stages: ['Panel'] })).resources.length, 0);
+  assert.equal((await retrieveSelectiveContext(files, { ...retrieval, at: '2027-12-03T00:00:00.000Z' })).resources.length, 0);
   assert.deepEqual(saved.resource.relevance.task_ids, [state.proposal.tasks[0].id]);
   const replay = await approveInspectedResource(
     state.resourceFile, state.inspectionFile, state.campaignFile, state.competencyFile,
