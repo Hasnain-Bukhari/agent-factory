@@ -3,7 +3,7 @@ import { chmod, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { handleChatMessage, handleChatMessageSafely, interpretWithCodex, requireCodexLogin } from './chat.mjs';
+import { handleChatMessage, handleChatMessageSafely, interpretWithCodex, requireCodexLogin, splitReport } from './chat.mjs';
 import { markNotificationSent, notificationTarget, pendingNotifications, runDueAutomations } from './automation.mjs';
 import { initialize, MacKeychainProvider } from './storage.mjs';
 
@@ -85,7 +85,7 @@ export async function processWhatsAppUpdate(update, { dataDir, keys, interpret, 
       ? await handleChatMessageSafely({ channel: 'whatsapp', id: message.id, senderId: message.from, text: message.text }, { dataDir, keys, interpret, onError })
       : { accepted: false, reply: 'Only private text messages are supported.' };
     if (/^user:.+/.test(message.from) && result.reply) {
-      await sendReply({ to: message.from, text: result.reply, replyTo: message.id });
+      for (const text of splitReport(result.reply)) await sendReply({ to: message.from, text, replyTo: message.id });
       handled += 1;
     }
   }

@@ -3,7 +3,7 @@ import { open, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { handleChatMessage, handleChatMessageSafely, interpretWithCodex, requireCodexLogin } from './chat.mjs';
+import { handleChatMessage, handleChatMessageSafely, interpretWithCodex, requireCodexLogin, splitReport } from './chat.mjs';
 import { markNotificationSent, pendingNotifications, runDueAutomations } from './automation.mjs';
 import { initialize, MacKeychainProvider } from './storage.mjs';
 
@@ -68,7 +68,9 @@ async function run(dataDir) {
           authorizedUserId: userId, dataDir, keys, interpret: interpretWithCodex,
           onError: error => process.stderr.write(`${new Date().toISOString()} ${error.message}\n`)
         });
-        if (!result.unauthorized && result.accepted && update.message?.chat?.id) await telegramCall(token, 'sendMessage', { chat_id: update.message.chat.id, text: result.reply });
+        if (!result.unauthorized && result.accepted && update.message?.chat?.id) {
+          for (const text of splitReport(result.reply)) await telegramCall(token, 'sendMessage', { chat_id: update.message.chat.id, text });
+        }
       }
       await deliverScheduled();
     } catch (error) {

@@ -24,7 +24,7 @@ Show my income this year by source.
 ### Expenses
 
 - Record an expense with amount, currency, date, description, category, payment method, and notes.
-- Automatically categorize common expenses such as dining, groceries, transport, housing, health, utilities, entertainment, and shopping.
+- Reuse relevant expense categories and meaningful subcategories. Create a reusable category when the expense has a clear purpose and no existing category fits.
 - Apply personal category rules stored in preferences.
 - Summarize expenses by day, week, month, year, or category.
 - Correct records by stable record ID.
@@ -164,7 +164,11 @@ Codex desktop, Telegram, or WhatsApp message
 
 For Telegram and WhatsApp, natural-language interpretation runs through an agent-local provider boundary backed by `codex exec` and the existing ChatGPT/Codex login. No OpenAI API key is required. Each interpretation run is ephemeral, read-only, constrained by `chat-output.schema.json`, and includes the local `AGENT.md` policy. An SDK provider may be added behind the same validated boundary later without changing finance persistence or channel behavior.
 
-Telegram and WhatsApp summaries are rendered as compact, human-readable reports instead of JSON. Expense summaries include totals, transaction count, daily average, category bars, a daily trend sparkline, and the largest transactions. Requests such as `November expenses`, `expenses for the last 3 days`, and `summary of last month` are supported. Charts are rendered as message text so financial data is not sent to an external charting service.
+Ask `November expenses`, `expenses for the last 3 days`, or `expenses by category against budget` to see category totals, monthly limits, and the amount and percentage remaining. A category with spending can appear without a budget, and a budgeted category appears even with zero spending. Reports covering part of a month use monthly budget balances through the report's end date.
+
+Ask `Show full summary` for the current month's recorded income, expense categories and subcategories, investment activity, and monthly budgets. Ask `Expand Food & Drinks for November 2026` to see individual expenses in that category. Long reports continue across multiple messages.
+
+The weekly report is scheduled for 10:00 a.m. Monday in the saved Finance OS timezone and is sent on Telegram and WhatsApp. It covers the previous Monday through Sunday and includes recorded income, category spending totals, investment activity, and monthly budget balances through Sunday. The channel adapter must be running for delivery. If it comes online later on Monday, it queues that day's report then.
 
 Both messaging channels use the same encrypted Finance OS store, but each incoming message is answered only on its originating channel. Recurring schedules may additionally send proactive notices to the channel or channels selected on that schedule. Message identities and pending destructive confirmations remain namespaced by channel and sender, so a Telegram confirmation cannot authorize a WhatsApp request or the reverse.
 

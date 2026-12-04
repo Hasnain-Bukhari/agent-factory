@@ -67,10 +67,14 @@ export function validateAgentName(value) {
 }
 
 export function normalizeCategory(value) {
+  const key = categoryKey(value);
+  return Object.hasOwn(CATEGORY_ALIASES, key) ? CATEGORY_ALIASES[key] : key;
+}
+
+function categoryKey(value) {
   const text = String(value || '').trim();
   if (!text) return null;
-  const key = text.normalize('NFKD').replace(/\p{Diacritic}/gu, '').toLowerCase().replaceAll('&', ' and ').replace(/['’]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').replace(/_+/g, '_');
-  return CATEGORY_ALIASES[key] || key || null;
+  return text.normalize('NFKD').replace(/(\p{Script=Latin})\p{M}+/gu, '$1').toLowerCase().replaceAll('&', ' and ').replace(/['’]/g, '').replace(/[^\p{L}\p{M}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '') || null;
 }
 
 export function categorizeExpense(description, preferences = {}) {
@@ -94,7 +98,18 @@ function recordIncome(store, data) {
 }
 function recordExpense(store, data) {
   const money = positiveAmount(data, store.preferences.currency), merchant = normalizeExpenseMerchant(data.description || data.merchant);
-  const record = { ...metadata(), ...money, date: dateOnly(data.date), description: merchant.description, category: normalizeCategory(merchant.category || data.category || categorizeExpense(merchant.description, store.preferences)) || 'other', subcategory: merchant.subcategory || data.subcategory || null, payment_method: data.payment_method || '', notes: data.notes || '' };
+  const descriptionKey = categoryKey(merchant.description);
+  const requested = normalizeCategory(data.category);
+  const rule = Object.entries(store.preferences.category_rules || {}).find(([needle]) => merchant.description.toLowerCase().includes(needle.toLowerCase()));
+  const prior = store.expenses.findLast(item => item.category && item.category !== 'other' && categoryKey(item.description) === descriptionKey);
+  const inferred = categorizeExpense(merchant.description);
+  const topic = descriptionKey?.split('_').filter(word => /\p{L}/u.test(word)).slice(0, 4).join('_');
+  const standalone = topic && !/^(?:(?:other|misc|miscellaneous|expense|payment|unknown|uncategorized|purchase|something|stuff|transaction)_?)+$/.test(topic) ? normalizeCategory(topic) : 'other';
+  const category = merchant.category || (rule && normalizeCategory(rule[1])) || (requested !== 'other' && requested) || prior?.category || (inferred !== 'other' && inferred) || standalone;
+  const suggestedSubcategory = categoryKey(data.subcategory) || (prior?.category === category ? prior.subcategory : null);
+  const keyword = Object.hasOwn(EXPENSE_KEYWORDS, category) ? EXPENSE_KEYWORDS[category].find(word => descriptionKey?.split('_').includes(word)) : null;
+  const subcategory = merchant.subcategory || suggestedSubcategory || keyword || null;
+  const record = { ...metadata(), ...money, date: dateOnly(data.date), description: merchant.description, category, subcategory: subcategory === category ? null : subcategory, payment_method: data.payment_method || '', notes: data.notes || '' };
   store.expenses.push(record); return record;
 }
 function createGoal(store, data) {
@@ -173,7 +188,8 @@ function createSchedule(store, data) {
     active_from: startDate > now().slice(0, 10) ? startDate : now().slice(0, 10), end_date: endDate, status: 'active',
     source: recordType === 'income' ? required(data.source || data.name, 'Income source') : null,
     description: recordType === 'expense' ? required(data.description || data.name, 'Expense description') : null,
-    category: normalizeCategory(data.category), asset: recordType === 'investment' ? required(data.asset || data.name, 'Investment asset') : null,
+    category: normalizeCategory(data.category), subcategory: recordType === 'expense' ? categoryKey(data.subcategory) : null,
+    asset: recordType === 'investment' ? required(data.asset || data.name, 'Investment asset') : null,
     investment_action: investmentAction, notification_channels: notificationChannels(data.notification_channels), notes: data.notes || ''
   };
   store.schedules.push(record);
@@ -184,7 +200,7 @@ function updateSchedule(store, data) {
   const schedule = store.schedules.find(item => item.id === data.id);
   if (!schedule) throw new Error('Schedule not found.');
   const changes = { ...(data.changes || {}) };
-  const allowed = ['name', 'amount', 'amount_mode', 'currency', 'frequency', 'day', 'yearly_month', 'start_date', 'end_date', 'source', 'description', 'category', 'asset', 'investment_action', 'notification_channels', 'notes', 'status'];
+  const allowed = ['name', 'amount', 'amount_mode', 'currency', 'frequency', 'day', 'yearly_month', 'start_date', 'end_date', 'source', 'description', 'category', 'subcategory', 'asset', 'investment_action', 'notification_channels', 'notes', 'status'];
   for (const key of Object.keys(changes)) if (!allowed.includes(key)) throw new Error(`Field ${key} cannot be changed on a schedule.`);
   if ('status' in changes && !SCHEDULE_STATUSES.includes(changes.status)) throw new Error(`Schedule status must be one of: ${SCHEDULE_STATUSES.join(', ')}.`);
   if ('frequency' in changes && !SCHEDULE_FREQUENCIES.includes(changes.frequency)) throw new Error('Invalid schedule frequency.');
@@ -199,6 +215,7 @@ function updateSchedule(store, data) {
   if ('start_date' in changes) changes.start_date = dateOnly(changes.start_date);
   if ('end_date' in changes) changes.end_date = changes.end_date ? dateOnly(changes.end_date) : null;
   if ('category' in changes) changes.category = normalizeCategory(changes.category);
+  if ('subcategory' in changes) changes.subcategory = categoryKey(changes.subcategory);
   if ('notification_channels' in changes) changes.notification_channels = notificationChannels(changes.notification_channels);
   if (changes.status === 'active' && schedule.status !== 'active') changes.active_from = now().slice(0, 10);
   Object.assign(schedule, changes, { updated_at: now() });
@@ -210,14 +227,14 @@ function occurrenceDueDate(schedule, year, month) {
   return `${year}-${String(month).padStart(2, '0')}-${String(Math.min(schedule.day, lastDay)).padStart(2, '0')}`;
 }
 
-function enqueue(store, key, channels, text, metadataValue = {}) {
+export function enqueue(store, key, channels, text, metadataValue = {}) {
   for (const channel of channels) if (!store.notification_outbox.some(item => item.key === `${key}:${channel}`)) store.notification_outbox.push({ id: randomUUID(), key: `${key}:${channel}`, channel, text, metadata: metadataValue, created_at: now(), sent_at: null });
 }
 
 function createScheduledRecord(store, schedule, dueDate, amount) {
   let record;
   if (schedule.record_type === 'income') record = recordIncome(store, { amount, currency: schedule.currency, date: dueDate, source: schedule.source, category: schedule.category, notes: schedule.notes });
-  else if (schedule.record_type === 'expense') record = recordExpense(store, { amount, currency: schedule.currency, date: dueDate, description: schedule.description, category: schedule.category, notes: schedule.notes });
+  else if (schedule.record_type === 'expense') record = recordExpense(store, { amount, currency: schedule.currency, date: dueDate, description: schedule.description, category: schedule.category, subcategory: schedule.subcategory, notes: schedule.notes });
   else record = recordInvestment(store, { amount, currency: schedule.currency, date: dueDate, action: schedule.investment_action, asset: schedule.asset, notes: schedule.notes });
   record.schedule_id = schedule.id;
   record.schedule_occurrence = dueDate.slice(0, schedule.frequency === 'monthly' ? 7 : 4);
@@ -342,7 +359,7 @@ function shiftMonth(month, offset) {
   return date.toISOString().slice(0, 7);
 }
 
-function localMonth(store) {
+export function localMonth(store) {
   const parts = new Intl.DateTimeFormat('en', { timeZone: store.preferences.timezone, year: 'numeric', month: '2-digit' }).formatToParts(new Date());
   return `${parts.find(item => item.type === 'year').value}-${parts.find(item => item.type === 'month').value}`;
 }
@@ -415,7 +432,10 @@ export function summarize(store, kind = 'overview', options = {}) {
     const records = store.incomes.filter(item => inRange(item.date, from, to)); return { kind, period, totals: totals(records), records, by_month: periodTotals(records, 7), by_year: periodTotals(records, 4), by_source: groupTotals(records, 'source'), by_category: groupTotals(records, 'category') };
   }
   if (kind === 'expenses') {
-    const records = store.expenses.filter(item => inRange(item.date, from, to)); return { kind, period, totals: totals(records), records, by_day: periodTotals(records, 10), by_week: periodTotals(records, isoWeek), by_month: periodTotals(records, 7), by_year: periodTotals(records, 4), by_category: groupTotals(records, 'category') };
+    const category = normalizeCategory(options.category);
+    const records = store.expenses.filter(item => inRange(item.date, from, to) && (!category || (item.category || 'other') === category));
+    const budgets = budgetsForPeriod(store, period).filter(item => !category || item.category === category);
+    return { kind, period, category, totals: totals(records), records, budgets, by_day: periodTotals(records, 10), by_week: periodTotals(records, isoWeek), by_month: periodTotals(records, 7), by_year: periodTotals(records, 4), by_category: groupTotals(records, 'category') };
   }
   if (kind === 'goals') return { kind, goals: store.goals.map(goal => { const allocated = goal.allocations.reduce((sum, item) => sum + BigInt(item.amount_minor), 0n); return { ...goal, allocated_minor: allocated.toString(), allocated: fromMinor(allocated, goal.currency), remaining_minor: (BigInt(goal.target_minor) - allocated).toString(), remaining: fromMinor(BigInt(goal.target_minor) - allocated, goal.currency), utilization: Number(allocated * 10000n / BigInt(goal.target_minor)) / 100 }; }) };
   if (kind === 'budgets') return budgetSummary(store, options.month);
@@ -423,7 +443,9 @@ export function summarize(store, kind = 'overview', options = {}) {
   if (kind === 'schedules') return { kind, schedules: store.schedules.map(item => ({ ...item, amount: item.amount_minor == null ? null : fromMinor(item.amount_minor, item.currency) })) };
   if (kind === 'insights') return financialInsights(store, options);
   if (kind === 'preferences') return { kind, preferences: store.preferences };
-  return { kind: 'overview', period, income: totals(store.incomes.filter(item => inRange(item.date, from, to))), expenses: totals(store.expenses.filter(item => inRange(item.date, from, to))), goals: summarize(store, 'goals').goals, budgets: budgetSummary(store, options.month).budgets, investments: investmentSummary(store).assets };
+  const expenseDetails = summarize(store, 'expenses', options);
+  const investmentRecords = store.investments.filter(item => inRange(item.date, from, to));
+  return { kind: 'overview', period, income: totals(store.incomes.filter(item => inRange(item.date, from, to))), expenses: expenseDetails.totals, expense_details: expenseDetails, goals: summarize(store, 'goals').goals, budgets: expenseDetails.budgets, investments: investmentSummary({ investments: investmentRecords }).assets };
 }
 
 export function processDueAutomations(store, todayValue) {
@@ -479,10 +501,13 @@ export function processDueAutomations(store, todayValue) {
 }
 
 function groupTotals(records, key) {
-  const groups = {};
-  for (const item of records) { const label = item[key] || 'other'; groups[label] ||= {}; groups[label][item.currency] = (BigInt(groups[label][item.currency] || 0) + BigInt(item.amount_minor)).toString(); }
-  for (const values of Object.values(groups)) for (const [code, amount_minor] of Object.entries(values)) values[code] = { amount_minor, amount: fromMinor(amount_minor, code) };
-  return groups;
+  const groups = new Map();
+  for (const item of records) {
+    const label = item[key] || 'other';
+    if (!groups.has(label)) groups.set(label, []);
+    groups.get(label).push(item);
+  }
+  return Object.fromEntries([...groups].map(([label, entries]) => [label, totals(entries)]));
 }
 function periodTotals(records, length) {
   const copy = records.map(item => ({ ...item, period: typeof length === 'function' ? length(item.date) : item.date.slice(0, length) }));
@@ -494,10 +519,16 @@ function isoWeek(date) {
   const year = value.getUTCFullYear(), first = new Date(Date.UTC(year, 0, 1));
   return `${year}-W${String(Math.ceil((((value - first) / 86400000) + 1) / 7)).padStart(2, '0')}`;
 }
-function budgetSummary(store, requestedMonth) {
-  const month = requestedMonth || (() => { const parts = new Intl.DateTimeFormat('en', { timeZone: store.preferences.timezone, year: 'numeric', month: '2-digit' }).formatToParts(new Date()); return `${parts.find(item => item.type === 'year').value}-${parts.find(item => item.type === 'month').value}`; })();
+function budgetsForPeriod(store, period) {
+  if (!period.from && !period.to) return [];
+  const months = [...new Set(store.budgets.map(item => item.month))].filter(month => inRange(month, period.from?.slice(0, 7), period.to?.slice(0, 7))).sort();
+  return months.flatMap(month => budgetSummary(store, month, period.to).budgets);
+}
+
+function budgetSummary(store, requestedMonth, through) {
+  const month = requestedMonth || localMonth(store);
   const budgets = store.budgets.filter(item => item.month === month).map(budget => {
-    const spent = store.expenses.filter(item => item.date.startsWith(month) && item.currency === budget.currency && (!budget.category || item.category === budget.category)).reduce((sum, item) => sum + BigInt(item.amount_minor), 0n);
+    const spent = sumMinor(store.expenses.filter(item => item.date.startsWith(month) && (!through || item.date <= through) && item.currency === budget.currency && (!budget.category || item.category === budget.category)));
     const limit = BigInt(budget.limit_minor); return { ...budget, spent_minor: spent.toString(), spent: fromMinor(spent, budget.currency), remaining_minor: (limit - spent).toString(), remaining: fromMinor(limit - spent, budget.currency), utilization: Number(spent * 10000n / limit) / 100 };
   });
   return { kind: 'budgets', month, budgets };

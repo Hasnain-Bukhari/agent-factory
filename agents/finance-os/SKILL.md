@@ -34,7 +34,7 @@ Use `node finance.mjs list --type income|expense|goal|budget|investment|schedule
 
 ## Interpret requests
 
-- Classify ordinary earnings as income and ordinary consumption as expenses. Expense category rules in preferences take priority; otherwise use the built-in simple classifier.
+- Classify ordinary earnings as income and ordinary consumption as expenses. Honor confirmed category rules, reuse a fitting main category and a specific subcategory when available, and introduce a reusable standalone category when the purpose is clear and no main category fits. Use Other for vague entries.
 - Normalize categories across expenses, income, budgets, updates, and category rules. Ignore differences in case, punctuation, spacing, `&` versus `and`, and known singular/plural aliases. Store canonical snake_case values and reuse an existing canonical category instead of creating a duplicate.
 - Goal allocations are progress, never income or expenses.
 - Investment purchases, sales, contributions, withdrawals, dividends, valuations, and targets are investment records, not living expenses. Do not invent profit when valuation or basis is missing.
@@ -80,5 +80,9 @@ Use `node finance.mjs list --type income|expense|goal|budget|investment|schedule
 ## Summaries and charts
 
 Retrieve fresh data before answering. Label the period and currency, show tables when useful, and generate an on-demand chart from returned summary data when the interface supports it. Never combine different currencies without an explicitly supplied conversion rate.
+
+- Expense summaries show all categories with spending or an applicable budget, each category's total and budget balance, and separate overall monthly limits. The remaining percentage uses the category's monthly limit as its denominator.
+- Full summaries open with recorded income and then show expense categories and subcategories, investment activity, and monthly budgets. An explicit category expansion returns the individual expenses in that category and period. An undated chat summary uses the current month.
+- At or after 10:00 a.m. each Monday in the saved timezone, the running channel adapters queue one report per configured channel for the preceding Monday through Sunday. Show recorded income even when zero, expense totals by category, period investment activity, and monthly budget balances as of Sunday. Omit net balance and individual expenses from the weekly report.
 
 If storage, validation, authentication, or locking fails, say the record was not saved and show the concise error. Do not work around encryption or write plaintext financial data.

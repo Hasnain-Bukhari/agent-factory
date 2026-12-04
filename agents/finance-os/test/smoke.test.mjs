@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { applyCommand, financialInsights, normalizeCategory, processDueAutomations, summarize } from '../src/finance.mjs';
+import { runDueAutomations } from '../src/automation.mjs';
 import { createBackup, initialize, MemoryKeyProvider, readStore, restoreBackup, updateStore } from '../src/storage.mjs';
 import { GENERIC_ERROR_REPLY, handleTelegramUpdate, handleTelegramUpdateSafely, interpretWithCodex } from '../src/telegram.mjs';
 import { getWhatsAppUpdates, handleWhatsAppMessage, processWhatsAppUpdate, sendWhatsAppText } from '../src/whatsapp.mjs';
@@ -339,6 +340,77 @@ test('Telegram short-range summaries show only the requested days', async t => {
   assert.match(result.reply, /Total: 200 THB/);
   assert.match(result.reply, /▁/);
   assert.doesNotMatch(result.reply, /Before range|300 THB/);
+});
+
+test('expense and full summaries include all budget categories and support category expansion', async t => {
+  const { dataDir, keys } = await fixture(t);
+  for (const [category, amount] of [['food', '500'], ['transport', '200'], ['entertainment', '100']]) {
+    await save(dataDir, keys, { type: 'create_budget', data: { category, amount, month: '2026-11' } });
+  }
+  for (const data of [
+    { description: 'Lunch at market', category: 'food', subcategory: 'Takeaway', amount: '300' },
+    { description: 'Taxi to station', category: 'transport', amount: '220' },
+    { description: 'Textile Repair', category: 'other', amount: '75' },
+    { description: 'Textile Repair', subcategory: 'Zipper replacement', amount: '25' }
+  ]) await save(dataDir, keys, { type: 'record_expense', data: { ...data, date: '2026-11-15' } });
+  await save(dataDir, keys, { type: 'record_investment', data: { date: '2026-11-16', action: 'purchase', asset: 'Sample fund', amount: '2000' } });
+  const report = async (id, kind, category = null) => (await handleTelegramUpdate({ update_id: id, message: { text: 'Show summary', from: { id: 42 }, chat: { id: 42, type: 'private' } } }, {
+    authorizedUserId: 42, dataDir, keys, interpret: async () => ({ action: 'summary', query_kind: kind, category, month: '2026-11' })
+  })).reply;
+  const expenses = await report(1001, 'expenses');
+  assert.match(expenses, /Food & drinks · 300 THB\n  Budget 500 THB · Remaining 200 THB \(40%\)/);
+  assert.match(expenses, /Transport · 220 THB\n  Budget 200 THB · Over by 20 THB \(10%\)/);
+  assert.match(expenses, /Entertainment · 0 THB/);
+  assert.match(expenses, /Textile repair · 100 THB\n  No budget set/);
+  const overview = await report(1002, 'overview');
+  assert.match(overview, /Income: 0 THB\n\nExpenses/);
+  assert.match(overview, /Food & drinks · 300 THB\n  • Takeaway · 300 THB/);
+  assert.match(overview, /Investments\nSample fund · THB\n  Purchases · 2,000 THB\n\nMonthly budgets/);
+  const expanded = await report(1003, 'expenses', 'textile repair');
+  assert.match(expanded, /Transactions[\s\S]*Textile Repair · Zipper replacement/);
+  assert.doesNotMatch(expanded, /Taxi|Entertainment/);
+});
+
+test('Monday reports use the preceding local week, snapshot budgets through Sunday and queue once per channel', async t => {
+  const { dataDir, keys } = await fixture(t);
+  for (const month of ['2026-11', '2026-12']) await save(dataDir, keys, { type: 'create_budget', data: { category: 'food', amount: '600', month } });
+  for (const [date, amount] of [['2026-11-29', '20'], ['2026-11-30', '100'], ['2026-12-06', '200'], ['2026-12-07', '400']]) {
+    await save(dataDir, keys, { type: 'record_expense', data: { category: 'food', amount, date, description: 'Synthetic merchant' } });
+  }
+  await save(dataDir, keys, { type: 'record_investment', data: { date: '2026-12-01', action: 'contribution', asset: 'Sample fund', amount: '500' } });
+  const weekly = store => store.notification_outbox.filter(item => item.metadata?.weekly_report_date);
+  const early = await runDueAutomations(dataDir, keys, new Date('2026-12-07T02:59:00Z'));
+  assert.equal(weekly(early.store).length, 0);
+  const monday = new Date('2026-12-07T03:00:00Z');
+  await Promise.all([runDueAutomations(dataDir, keys, monday), runDueAutomations(dataDir, keys, monday)]);
+  const reports = weekly((await runDueAutomations(dataDir, keys, monday)).store);
+  assert.deepEqual(reports.map(item => item.channel).sort(), ['telegram', 'whatsapp']);
+  assert.equal(reports[0].text, reports[1].text);
+  assert.match(reports[0].text, /30 Nov – 6 Dec 2026\nIncome: 0 THB/);
+  assert.match(reports[0].text, /Food & drinks · 300 THB/);
+  assert.match(reports[0].text, /Contributions · 500 THB/);
+  assert.match(reports[0].text, /November 2026\n  Budget 600 THB · Remaining 480 THB/);
+  assert.match(reports[0].text, /December 2026\n  Budget 600 THB · Remaining 400 THB/);
+  assert.doesNotMatch(reports[0].text, /Synthetic merchant|Net:/);
+});
+
+test('long WhatsApp overviews deliver all sections within the message limit', async t => {
+  const { dataDir, keys } = await fixture(t);
+  await updateStore(dataDir, keys, store => {
+    for (let i = 0; i < 150; i += 1) {
+      applyCommand(store, { type: 'record_expense', data: { category: `synthetic_expense_category_${i}`, description: 'Sample purchase', amount: '50', date: '2026-11-01' } });
+    }
+  });
+  const deliveries = [];
+  await processWhatsAppUpdate({ messages: [{ id: 'wamid.long-report', type: 'text', from: 'user:owner', text: 'Full summary' }] }, {
+    dataDir, keys, interpret: async () => ({ action: 'summary', query_kind: 'overview', month: '2026-11' }),
+    sendReply: async delivery => deliveries.push(delivery.text)
+  });
+  assert.ok(deliveries.length > 1);
+  assert.ok(deliveries.every(part => part.length <= 4096));
+  const content = deliveries.join('\n');
+  assert.equal([...content.matchAll(/Synthetic expense category \d+ · 50 THB/g)].length, 150);
+  assert.match(deliveries.at(-1), /Monthly budgets/);
 });
 
 test('Telegram interpreter gives untrusted financial text to a structured Codex CLI runner', async t => {

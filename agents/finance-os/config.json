@@ -2,5 +2,6 @@
   "default_currency": "THB",
   "timezone": "Asia/Bangkok",
   "telegram_transport": "long_polling",
-  "telegram_model": "codex-cli-saved-login"
+  "telegram_model": "codex-cli-saved-login",
+  "weekly_report_channels": ["telegram", "whatsapp"]
 }
