@@ -14,10 +14,10 @@ Use this skill only to select, prioritize, pause, resume, complete, archive, or 
 3. Keep every program's roadmap, tasks, progress, and status isolated in its own state.
 4. Include only active programs in a combined agenda, ordered by priority. Paused, completed, and archived programs retain state but receive no agenda work.
 5. Load only the selected program when a discussion needs program context.
-6. For a day-based program, expose only the earliest day with pending work in the morning agenda. Do not advance to a later day until the learner explicitly completes or reopens tasks.
-7. For each scheduled active program, send the full current-day lesson each day from its chosen start date until the learner explicitly completes the day. Advance no earlier than the next local calendar day.
+6. Show the earliest pending day. Keep failed work active with a remediation exercise and track later spaced revision. A passing mentored assessment or an explicit rest-day completion advances the module. Legacy plans use their existing completion action.
+7. For each scheduled active program, send the current lesson from its chosen start date. Deliver a successor no earlier than the next local calendar day.
 8. Existing programs can be scheduled independently without recreating their plans.
-9. A progress response must distinguish completed tasks, pending tasks, and demonstrated understanding. End by asking the learner what they completed, understood, struggled with, or want adjusted; never treat a progress question as evidence of completion.
+9. A progress response gives the active day, readiness status, latest recorded result, revision due, logged time and a next action. Keep unrelated questions from advancing an assessment.
 
 ## Quality and failure behavior
 

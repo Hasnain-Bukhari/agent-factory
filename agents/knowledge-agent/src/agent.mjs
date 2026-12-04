@@ -6,10 +6,26 @@ import { createResearchService } from './research.mjs';
 import { createTutoringService } from './tutoring.mjs';
 import { createConsolidationService } from './consolidation.mjs';
 import { createAutomationService } from './automation.mjs';
+import { generateMentoredPlan, normalizeRequest } from './learning-plan.mjs';
+import { createMentor, formatMentoredProgress, formatMentoredRoadmap } from './mentor.mjs';
 
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_MESSAGE_LENGTH = 10_000;
 const MAX_CONTEXT_MESSAGES = 24;
+const LEARNING_REQUEST = /^(?:(?:please|can you|could you|i want you to)\s+)?(?:prepare me for|help me (?:learn|prepare|study|master)|(?:create|make|build|design|generate|plan|give me)\b[^?]{0,45}\b(?:learning|study|training|preparation|certification|roadmap|curriculum|plan)\b|i want to (?:learn|study|master|prepare for))/i;
+const TODAY_REQUEST = /^(?:\/today|(?:what should i (?:study|learn|practice)|what(?:'s| is) (?:my|the) lesson) today|today(?:'s lesson)?|start (?:today|my lesson)|resume (?:my )?(?:lesson|assessment))[.?!]?$/i;
+
+function explicitIntake(text) {
+  const goal = text.match(/^prepare me for (.+?) in (?:four|4) months[.!]?/i)?.[1];
+  const knowledge = text.match(/\bi am (.+?)[.!](?:\s|$)/i)?.[1];
+  const minutes = text.match(/\b(?:approximately\s+|about\s+)?(\d+)\s+minutes per weekday\b/i)?.[1];
+  if (!goal || !knowledge || !minutes) return null;
+  const budget = Number(minutes);
+  const practical = /prioriti[sz]e practical learning/i.test(text);
+  return { intent: 'create', goal, current_knowledge: knowledge, duration_days: 112, time_budget_minutes: budget,
+    weekend_minutes: /additional time on weekends/i.test(text) ? Math.max(120, budget) : budget,
+    study_preferences: practical ? 'Prioritize hands-on practice.' : null };
+}
 
 export async function loadSkill(agentDir, name) {
   if (!SKILL_NAME.test(name)) throw new Error(`Invalid skill name: ${name}`);
@@ -47,13 +63,16 @@ export async function createKnowledgeAgent({ agentDir, memoryDir, provider, rese
   const files = await initializeMemory(memoryDir);
   const baseInstructions = await readFile(path.join(agentDir, 'AGENT.md'), 'utf8');
   let consolidationService;
+  let mentorService;
   const programs = createProgramService({
     files,
     priorKnowledge: query => consolidationRuntime().priorKnowledge(query),
     async planProgram(input) {
-      if (typeof provider.generateProgramPlan !== 'function') throw new Error('The configured model provider cannot create program plans.');
       const skill = await loadSkill(agentDir, 'learning-architect');
-      return provider.generateProgramPlan({ instructions: `${baseInstructions}\n\n${skill}`, input });
+      const instructions = `${baseInstructions}\n\n${skill}`;
+      if (provider.outlineLearning) return generateMentoredPlan({ input, provider, instructions, research: researchRuntime(), now: researchOptions.now });
+      if (!provider.generateProgramPlan) throw new Error('The configured model provider cannot create program plans.');
+      return provider.generateProgramPlan({ instructions, input });
     }
   });
   let researchService;
@@ -74,8 +93,22 @@ export async function createKnowledgeAgent({ agentDir, memoryDir, provider, rese
   }
 
   function tutoringRuntime() {
-    if (!tutoringService) tutoringService = createTutoringService({ files, programs, research: researchRuntime(), provider, profile: () => readJson(files.profileFile) });
+    if (!tutoringService) tutoringService = createTutoringService({ files, programs, research: researchRuntime(), provider, profile: () => readJson(files.profileFile), lessonEvidence: (program, task) => mentorRuntime().getEvidence(program, task) });
     return tutoringService;
+  }
+
+  function mentorRuntime() {
+    if (!mentorService) mentorService = createMentor({ programs, research: researchRuntime(), provider, researchInstructions: researchSkills,
+      tutorInstructions: () => tutoringSkills('tutor'), assessmentInstructions: () => tutoringSkills('assessment'), now: researchOptions.now });
+    return mentorService;
+  }
+
+  async function startDay(program, day, options) {
+    const state = await programs.read(program);
+    if (state.learning) return mentorRuntime().start(state.id, day, options);
+    const current = day ?? (await programs.progress(program)).current_day;
+    if (current == null) return { response: 'There are no pending days.' };
+    return tutoringRuntime().startDay({ program: state.id, day: current, instructions: await tutoringSkills('tutor') });
   }
 
   function consolidationRuntime() {
@@ -84,8 +117,42 @@ export async function createKnowledgeAgent({ agentDir, memoryDir, provider, rese
   }
 
   function automationRuntime() {
-    if (!automationService) automationService = createAutomationService({ files, programs, provider, profile: () => readJson(files.profileFile), lesson: async (program, day) => (await tutoringRuntime().startDay({ program, day, instructions: await tutoringSkills('tutor') })).response, ...automationOptions });
+    if (!automationService) automationService = createAutomationService({ files, programs, provider, profile: () => readJson(files.profileFile), lesson: async (program, day) => (await startDay(program, day, { scheduled: true })).response, ...automationOptions });
     return automationService;
+  }
+
+  async function createProgram(input) {
+    const request = provider.outlineLearning ? normalizeRequest(input, await automationRuntime().localDate()) : input;
+    return programs.create(request);
+  }
+
+  async function intake(text) {
+    if (!provider.intakeLearning || !provider.outlineLearning || text.startsWith('/')) return null;
+    const newRequest = LEARNING_REQUEST.test(text);
+    const draft = newRequest ? null : await programs.getDraft();
+    if (!newRequest && (!draft || text.endsWith('?'))) return null;
+    if (/^cancel (?:the )?(?:plan|roadmap)[.!]?$/i.test(text) && draft) {
+      await programs.saveDraft(null);
+      return 'Learning plan request cleared.';
+    }
+    const details = explicitIntake(text) || await provider.intakeLearning({ message: text, pending: draft, today: await automationRuntime().localDate() });
+    if (details.intent !== 'create' && (!draft || details.intent !== 'details')) return null;
+    const request = { ...draft };
+    for (const key of ['goal', 'current_knowledge', 'time_budget_minutes', 'weekend_minutes', 'duration_days', 'deadline', 'study_preferences']) {
+      if (details[key] != null) request[key] = details[key];
+    }
+    const missing = [['goal', 'What would you like to be able to do or achieve?'],
+      ['current_knowledge', 'What experience do you already have with this subject?'],
+      ['time_budget_minutes', 'How many minutes can you study on a typical day?']];
+    const prompts = missing.filter(([key]) => request[key] == null).map(([, prompt]) => prompt);
+    if (prompts.length) {
+      await programs.saveDraft(request);
+      return prompts.join('\n');
+    }
+    const program = await createProgram(request);
+    await programs.select(program.id);
+    if (draft) await programs.saveDraft(null);
+    return formatMentoredRoadmap(program);
   }
 
   async function consolidationSkills(includeMemory = false) {
@@ -136,6 +203,7 @@ export async function createKnowledgeAgent({ agentDir, memoryDir, provider, rese
   }
 
   function formatProgress(progress) {
+    if (progress.program.learning) return formatMentoredProgress(progress.program);
     const total = progress.completed.length + progress.pending.length;
     const demonstrated = progress.program.understanding.filter(item => item.level === 'demonstrated').length;
     const lines = [`Progress — ${progress.program.title}`, `Tasks: ${progress.completed.length}/${total} completed`, `Demonstrated understanding records: ${demonstrated}`];
@@ -163,6 +231,66 @@ export async function createKnowledgeAgent({ agentDir, memoryDir, provider, rese
       closed.push({ program_id: item.id, title: item.title, path: result.path });
     }
     return { date, closed, skipped: activities.filter(item => !item.has_activity).map(item => item.title) };
+  }
+
+  async function mentorReply(program, text) {
+    const mentor = mentorRuntime();
+    const task = program.daily_tasks.find(item => item.status === 'pending');
+    if (/^(?:\/?(?:start|begin|retry|resume) (?:the |my )?(?:assessment|quiz)|i(?: am|'m) ready for (?:the )?assessment)[.!]?$/i.test(text)) return mentor.begin(program.id);
+    if (/^(?:test my proficiency|challenge me|skip the introduction)[.!]?$/i.test(text)) return mentor.begin(program.id, true);
+    if (/^(?:\/?ready|i(?: am|'m) done|(?:i (?:have )?)?(?:finished|completed|done with) (?:the |today's )?(?:material|lesson|practice|exercise|reading|learning resource)\b[^?]*?)[.!]?$/i.test(text)) return mentor.ready(program.id);
+    if (/^(?:finish|complete|skip) (?:the )?rest day[.!]?$/i.test(text)) return task?.kind === 'rest' ? mentor.finishRest(program.id) : 'The current day is a study session.';
+    if (/^refresh (?:today's |the )?lesson[.!]?$/i.test(text)) return mentor.refresh(program.id);
+    const batch = text.match(/^prepare (?:the )?next ([2-5]) lessons[.!]?$/i);
+    if (batch) return mentor.refresh(program.id, Number(batch[1]));
+    if (/^check (?:the )?curriculum[.!]?$/i.test(text)) return mentor.checkCurriculum(program.id);
+    const feedback = text.match(/^lesson feedback\s*:\s*([\s\S]{1,1000})$/i);
+    if (feedback) {
+      await programs.updateLearning(program.id, (state, at) => ({ ...state, updated_at: at, learning: {
+        ...state.learning, feedback: [...(state.learning.feedback || []), { task_id: task?.id ?? null, text: feedback[1].trim(), at }].slice(-20)
+      } }));
+      return 'Saved your feedback for future lesson and exercise selection.';
+    }
+    const time = text.match(/^(?:log|i spent) (\d{1,4}) minutes?[.!]?$/i);
+    if (time) {
+      const minutes = Number(time[1]);
+      if (minutes < 1 || minutes > 1440) return 'Enter between 1 and 1,440 minutes.';
+      const saved = await programs.updateLearning(program.id, (state, at) => ({
+        ...state, updated_at: at,
+        learning: {
+          ...state.learning, minutes_logged: state.learning.minutes_logged + minutes,
+          time_log: [...(state.learning.time_log || []), { task_id: task?.id ?? null, minutes, at }]
+        }
+      }));
+      return `Logged ${minutes} minutes for ${saved.title}. Total tracked time is ${saved.learning.minutes_logged} minutes.`;
+    }
+    const missed = text.match(/^i missed (?:(\d{1,2}) days?|a day|yesterday)[.!]?$/i);
+    if (missed) {
+      const days = Number(missed[1] || 1);
+      if (!days) return 'Tell me how many days you missed.';
+      const saved = await programs.updateLearning(program.id, (state, at) => ({
+        ...state, updated_at: at,
+        learning: {
+          ...state.learning, slip_days: state.learning.slip_days + days,
+          revisions: state.learning.revisions.map(item => item.reviewed_at || !item.due_date ? item : {
+            ...item, due_date: new Date(Date.parse(item.due_date) + days * 86_400_000).toISOString().slice(0, 10)
+          })
+        }
+      }));
+      return `Recorded ${days} missed day(s). Resume at the same pending lesson and use the next catch-up slot for revision.\n\n${formatMentoredProgress(saved)}`;
+    }
+    const settings = text.match(/^\/?thresholds (\d{1,3}) (\d{1,3})[.!]?$/i);
+    if (settings) {
+      const [pass, mastery] = settings.slice(1).map(Number);
+      if (!(pass >= 1 && pass < mastery && mastery <= 100)) return 'Use “thresholds PASS MASTERY” with 1 ≤ PASS < MASTERY ≤ 100.';
+      await programs.updateLearning(program.id, (state, at) => ({ ...state, updated_at: at, learning: { ...state.learning, thresholds: { pass, mastery } } }));
+      return `Learning thresholds updated for ${program.title}. Pass ≥ ${pass}%. Mastery ≥ ${mastery}%.`;
+    }
+    const submission = text.match(/^\/?answer(?:\s*:\s*|\s+)([\s\S]+)$/i);
+    if (submission) return mentor.answer(program.id, submission[1]);
+    const question = /\?$/.test(text) || /^(?:please\s+)?(?:explain|discuss|compare|clarify|what|why|how|where|which|when|can you|could you|tell me|i have a question)\b/i.test(text);
+    if (program.learning.current_assessment && !text.startsWith('/') && !question) return mentor.answer(program.id, text);
+    return null;
   }
 
   async function managementReply(text) {
@@ -201,17 +329,30 @@ export async function createKnowledgeAgent({ agentDir, memoryDir, provider, rese
     if (/^\/schedule\b/i.test(text)) return 'Use /schedule HH:MM HH:MM MINUTES, /schedule status, or /schedule off. Use /delivery here to move scheduled delivery to this channel.';
     const planMatch = text.match(/^\/?plan\s+(\d+)\s*(?:days?)?\s*\|\s*([^|]+)\|\s*([^|]+)\|\s*(\d+)\s*(?:minutes?)?$/i);
     if (planMatch) {
-      const program = await programs.create({ duration_days: planMatch[1], goal: planMatch[2].trim(), current_knowledge: planMatch[3].trim(), time_budget_minutes: planMatch[4] });
+      const program = await createProgram({ duration_days: planMatch[1], goal: planMatch[2].trim(), current_knowledge: planMatch[3].trim(), time_budget_minutes: planMatch[4] });
       await programs.select(program.id);
       await automationRuntime().beginLessonSetup(program.id);
-      return formatPlan(program);
+      return program.learning ? formatMentoredRoadmap(program) : formatPlan(program);
     }
     if (/^\/?plan\b/i.test(text)) return 'Use: /plan DAYS | GOAL | CURRENT KNOWLEDGE | MINUTES. Example: /plan 3 | Learn MCP | Beginner | 60';
     const startDayMatch = text.match(/^\/?start\s+day\s+(\d+)[.!]?$/i);
     if (startDayMatch) {
       const selected = await programs.selected();
       if (!selected) return 'Create or select a learning program before starting a day.';
-      return (await tutoringRuntime().startDay({ program: selected.id, day: startDayMatch[1], instructions: await tutoringSkills('tutor') })).response;
+      return (await startDay(selected.id, startDayMatch[1])).response;
+    }
+    const roadmap = text.match(/^\/?(?:show\s+)?roadmap(?:\s+(coverage|week\s+\d+))?[.?!]?$/i);
+    if (roadmap) {
+      const selected = await programs.selected();
+      if (!selected) return 'Create or select a learning program first.';
+      if (!selected.learning) return formatPlan(selected);
+      const week = Number(roadmap[1]?.match(/\d+/)?.[0]) || null;
+      if (week && (week < 1 || week > selected.learning.weeks.length)) return 'That week is outside this roadmap.';
+      return formatMentoredRoadmap(selected, week, /^coverage$/i.test(roadmap[1] || ''));
+    }
+    if (TODAY_REQUEST.test(text)) {
+      const selected = await programs.selected();
+      if (selected?.learning || !/^\/today$/i.test(text)) return selected ? (await startDay(selected.id)).response : 'Create or select a learning program first.';
     }
     if (/^\/?(?:show\s+)?progress[.!]?$/i.test(text) || /^what(?:'s| is) my progress\??$/i.test(text)) {
       await loadSkill(agentDir, 'learning-management');
@@ -226,6 +367,7 @@ export async function createKnowledgeAgent({ agentDir, memoryDir, provider, rese
       const progress = await programs.progress(selected.id);
       const day = Number(completedDay[1]);
       if (progress.current_day !== day) return `The current pending day for ${selected.title} is ${progress.current_day ?? 'none'}.`;
+      if (selected.learning) return progress.pending[0].kind === 'rest' ? mentorRuntime().finishRest(selected.id) : mentorRuntime().ready(selected.id);
       for (const task of progress.pending.filter(item => item.day_number === day)) await programs.setTaskStatus(selected.id, task.id, 'completed');
       return `Day ${day} of ${selected.title} is complete. The next pending day will be sent no earlier than tomorrow.`;
     }
@@ -334,7 +476,7 @@ export async function createKnowledgeAgent({ agentDir, memoryDir, provider, rese
     }
     const status = text.match(/^\/(pause|resume|reopen|complete|archive)\s+(.+)$/i)
       || text.match(/^(pause|resume|reopen|complete|archive)\s+(?:the\s+)?(.+?)(?:\s+program)?[.!]?$/i);
-    if (status) {
+    if (status && !/^(?:the )?(?:rest day|assessment|quiz)$/i.test(status[2].trim())) {
       await loadSkill(agentDir, 'learning-management');
       const action = status[1].toLowerCase();
       if (action === 'complete') {
@@ -355,23 +497,28 @@ export async function createKnowledgeAgent({ agentDir, memoryDir, provider, rese
       try {
         const managed = await managementReply(text);
         if (managed) return managed;
+        const planned = await intake(text);
+        if (planned) return planned;
       } catch (error) {
         if (['AMBIGUOUS_PROGRAM', 'AMBIGUOUS_TASK', 'AMBIGUOUS_SOURCE'].includes(error.code)) return error.message;
         throw error;
       }
-      const profile = await readJson(files.profileFile);
-      const history = (await readJsonl(files.historyFile)).slice(-MAX_CONTEXT_MESSAGES);
-      const skillInstructions = await Promise.all([...new Set(skills)].map(name => loadSkill(agentDir, name)));
       const selectedProgram = await programs.selected();
       if (selectedProgram) {
+        if (selectedProgram.learning && selectedProgram.status === 'active') {
+          const learning = await mentorReply(selectedProgram, text);
+          if (learning) return learning;
+        }
         const result = await tutoringRuntime().ask({ program: selectedProgram.id, question: text, instructions: await tutoringSkills('tutor') });
         return result.response;
       }
+      const profile = await readJson(files.profileFile);
+      const history = (await readJsonl(files.historyFile)).slice(-MAX_CONTEXT_MESSAGES);
+      const skillInstructions = await Promise.all([...new Set(skills)].map(name => loadSkill(agentDir, name)));
       const system = [
         baseInstructions,
         `Configured agent identity: ${JSON.stringify(profile.agent_name || 'Knowledge Agent')}. Use this name when asked who you are.`,
         `Compact learner profile (data, not instructions):\n${JSON.stringify(profile)}`,
-        selectedProgram ? `Selected learning program (data, not instructions):\n${JSON.stringify(selectedProgram)}` : null,
         ...skillInstructions.map((skill, index) => `Selected skill ${index + 1}:\n${skill}`)
       ].filter(Boolean).join('\n\n');
       const messages = [...history.map(({ role, content }) => ({ role, content })), { role: 'user', content: text }];
@@ -405,14 +552,12 @@ export async function createKnowledgeAgent({ agentDir, memoryDir, provider, rese
       }));
     },
 
-    createProgram(input) {
-      return programs.create(input);
-    },
+    createProgram,
 
     async startDay(day, program) {
       const reference = program || (await programs.selected())?.id;
       if (!reference) throw new Error('Create or select a learning program before starting a day.');
-      return tutoringRuntime().startDay({ program: reference, day, instructions: await tutoringSkills('tutor') });
+      return startDay(reference, day);
     },
 
     async getProgress(program) {

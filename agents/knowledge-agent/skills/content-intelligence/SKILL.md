@@ -14,6 +14,7 @@ Use this skill only after the runtime has safely retrieved inspectable source co
 3. Extract the source's key claims and the evidence supporting them. Distinguish what the source states from explanation added by the agent.
 4. Judge suitability for the learner's current knowledge and time budget, and create concrete learning objectives with a realistic effort estimate.
 5. Flag dated claims or missing context. Do not infer visual details from a transcript or page text.
+6. Save concise technical notes for tutoring and assessment. Include prerequisites, examples, misleading assumptions and question ideas where the evidence supports them.
 
 ## Quality and failure behavior
 

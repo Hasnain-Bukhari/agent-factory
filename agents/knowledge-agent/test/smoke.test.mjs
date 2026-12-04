@@ -261,6 +261,7 @@ test('permanent notes and selective memory survive completion and explicit reope
   const memoryDir = await temporaryDirectory(t);
   const provider = model();
   const agent = await createKnowledgeAgent(options(memoryDir, provider));
+  await agent.setProfile({ timezone: 'UTC' });
   const { program, sourceId } = await reviewedProgram(agent, 'Quasar Flux');
   await agent.ask({ program: program.id, question: 'How does it work?', sources: [sourceId] });
   const date = new Date().toISOString().slice(0, 10);

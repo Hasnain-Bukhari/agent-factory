@@ -124,17 +124,18 @@ function formatDailyLesson(day, result, evidence) {
   return lines.join('\n');
 }
 
-export function createTutoringService({ files, programs, research, provider, profile, now = () => new Date() }) {
+export function createTutoringService({ files, programs, research, provider, profile, lessonEvidence, now = () => new Date() }) {
   if (!provider?.tutor || !provider?.assessUnderstanding) throw new Error('The configured provider does not support tutoring and assessment.');
 
   async function ask({ program: reference, question, task: taskReference, sourceReferences = [], instructions }) {
     const text = requiredText(question, 'question');
     const program = await programs.read(reference);
-    const events = await recentEvents(files, program.id);
     const task = taskReference ? await programs.task(program.id, taskReference) : program.daily_tasks.find(item => item.status === 'pending') || null;
+    const events = (await recentEvents(files, program.id)).filter(item => !program.learning || !task || item.task_id === task.id);
     const explicit = [...new Set([...sourceReferences, ...sourceIdsFromText(text)])].slice(0, MAX_SOURCES);
-    const references = explicit.length ? explicit : lastSourceIds(events);
-    const evidence = references.length ? await research.evidence(program.id, references, { question: text }) : [];
+    const references = explicit.length ? explicit : program.learning ? [] : lastSourceIds(events);
+    const evidence = references.length ? await research.evidence(program.id, references, { question: text }) : program.learning ? lessonEvidence?.(program, task) || [] : [];
+    const quiz = program.learning?.current_assessment;
     const relatedUnderstanding = program.understanding.filter(item => !task || item.task_id === task.id).slice(-8);
     const relatedQuestions = program.open_questions.filter(item => item.status === 'open' && (!task || !item.task_id || item.task_id === task.id)).slice(-8);
     const result = cleanTutorResult(await provider.tutor({
@@ -147,6 +148,7 @@ export function createTutoringService({ files, programs, research, provider, pro
         understanding: relatedUnderstanding,
         open_questions: relatedQuestions,
         recent_discussion: events,
+        ...(quiz?.task_id === task?.id && quiz ? { current_assessment_prompt: quiz.questions[quiz.answers.length]?.prompt } : {}),
         evidence
       }
     }), evidence);
@@ -155,7 +157,7 @@ export function createTutoringService({ files, programs, research, provider, pro
     await appendJsonl(sessionFile(files, program.id, timestamp), { type: 'question', role: 'user', content: text, task_id: task?.id || null, source_ids: sourceIds, at: timestamp.toISOString() });
     const response = formatTutor(result);
     await appendJsonl(sessionFile(files, program.id, timestamp), { type: 'answer', role: 'assistant', content: response, task_id: task?.id || null, source_ids: sourceIds, unresolved_question: result.unresolved_question, at: timestamp.toISOString() });
-    if (result.unresolved_question) await programs.addOpenQuestion(program.id, { text: result.unresolved_question, task: task?.id, sourceIds });
+    if (result.unresolved_question && !program.learning) await programs.addOpenQuestion(program.id, { text: result.unresolved_question, task: task?.id, sourceIds });
     return { response, result, source_ids: sourceIds, task_id: task?.id || null };
   }
 

@@ -9,11 +9,11 @@ Its `AGENT.md` policy and selectively loaded local skills follow the repository 
 ## Features
 
 - Owner-configurable conversational agent name, stored independently from the learner's name.
-- Subject-independent programs with goals, priorities, roadmaps, milestones, and explicit numbered days
+- Subject-independent programs with curriculum versions, monthly milestones, weekly objectives, and explicit numbered days
 - Multiple active programs with isolated context and combined agenda planning
-- Quick, standard, and deep research with retrieval and safety validation
-- Tutoring grounded in reviewed source locations
-- Separate task-completion, demonstrated-understanding, and open-question state
+- Quick, standard, and deep research with direct retrieval and topic-specific resource selection
+- Short grounded lessons with preparation, concrete practice, expected results and discussion
+- Interactive five-question assessments, practical evidence labels, configurable thresholds and spaced revision
 - Dated Markdown notes, final summaries, and selective historical-memory search
 - Timezone-aware daily agendas and evening check-ins
 - Full daily lesson material on demand, plus progress reports that ask for learner input
@@ -76,32 +76,35 @@ Reset your name to the default.
 
 The learner's `name` and the assistant's `agent_name` are separate profile fields. Renaming the assistant does not rename Telegram or WhatsApp accounts, credentials, files, or memory namespaces.
 
-Open the repository in Codex and ask naturally, or use the CLI:
-
-```sh
-npm run chat -- --message "Help me plan a program for distributed systems"
-node knowledge.mjs program:create \
-  --goal "Learn distributed systems" \
-  --current-knowledge "Comfortable with backend development" \
-  --minutes 45 \
-  --days 3
-node knowledge.mjs program:list
-node knowledge.mjs agenda
-```
-
-In Telegram, WhatsApp, or `chat`, a fixed-duration plan can be created and used without code:
+In the existing Knowledge Agent chat, describe a goal, your experience, your timeline and the time you have. For example:
 
 ```text
-/plan 3 | Learn MCP | Beginner | 60
-start day 1
-progress
+Build me a four-week distributed systems learning plan. I build backend services and have 45 minutes a day. Prioritize hands-on practice.
+What should I study today?
+I finished the learning resource and practical exercise.
+Start assessment
 ```
 
-The plan response shows all requested days immediately and asks for the Day 1 date and daily delivery time. Reply `/daily YYYY-MM-DD HH:MM` in the channel that should receive lessons. Each day the full current lesson is sent until you explicitly say `completed day 1`; the next pending day is sent no earlier than the next local day. For an existing plan, use `/daily setup PROGRAM`, then provide its date and time. Select the relevant program before marking a day complete. The morning agenda keeps unfinished work on the earliest pending day. Starting a day returns its complete lesson, examples, practice, understanding check, and any available reviewed resources. Progress reports only recorded completion and understanding evidence, then asks what the learner completed, understood, struggled with, or wants adjusted.
+Answer in conversation or prefix an ambiguous answer with `/answer`. Ask a side question or use `/ask` while an assessment is open. The next visit resumes the saved lesson or question. Say `Test my proficiency` when you can demonstrate a topic without doing the reading. Use `Finish rest day` when you are ready to leave a rest slot.
 
-List every CLI command with:
+| Request | What it does |
+| --- | --- |
+| `Roadmap`, `roadmap week 1`, `roadmap coverage` | Show the days, a week's exercises and resource detail, or the teaching and assessment coverage. |
+| `Progress`, `log 45 minutes`, `I missed a day` | Review state and revision, record actual study time, or carry unfinished work forward and update the forecast. |
+| `Prepare next 3 lessons`, `refresh lesson`, `check curriculum` | Prepare or refresh reading, and check official requirements for changes. |
+| `Lesson feedback: shorter labs please` | Save specific feedback for future lesson preparation. |
+| `Thresholds 70 85` | Set this module's learning pass and mastery thresholds. |
+| `/programs`, `switch to CKAD`, `pause CKAD`, `resume CKAD` | List and manage independent modules. `Complete CKAD` saves a final summary. `Archive CKAD` removes it from routine use. |
+
+The full roadmap is saved to the program's `notes/roadmap.md`. Lessons with no verified reading display that status. The agent prepares the current lesson on demand and can prepare the next one while you assess. You can also request a small batch before studying. The four-month CKAD plan for an experienced engineer includes the reviewed CNCF v1.37 curriculum and the first week's reading. Later weeks get individual source checks as they approach.
+
+Daily delivery is optional. In the channel you want to use, send `/daily setup PROGRAM`, then `/daily YYYY-MM-DD HH:MM`. Each scheduled delivery uses the earliest pending day and waits until the next local day to deliver a successor. A mentored day advances on a passing assessment. Programs created with the earlier plan format retain their explicit completion commands.
+
+Use the same conversation from the local CLI with:
+
 
 ```sh
+npm run chat -- --message "What should I study today?"
 node knowledge.mjs help
 ```
 
@@ -193,7 +196,7 @@ Ordinary interactive replies continue to work independently on both channels.
 ## Storage and security
 
 - `memory/profile.json` stores the compact learner profile.
-- `memory/programs/<program-id>/` isolates each program's state, sessions, reviewed sources, and notes.
+- `memory/programs/<program-id>/` isolates each roadmap, lesson assignment, answered question, assessment, revision, time log, source note and conversation history.
 - `memory/automation.json` stores scheduling, delivery, and channel replay state.
 - Telegram and WhatsApp credentials stay in macOS Keychain.
 - Runtime files, logs, PIDs, notes, and backups under `memory/` are ignored by Git.
@@ -211,12 +214,14 @@ Run the single essential smoke suite:
 npm test
 ```
 
-It covers persistence and recovery, program isolation, source grounding, tutoring state, notes and selective memory, scheduling and restart behavior, authorization and write locking, and Telegram/WhatsApp independence.
+It covers the 112-day CKAD plan, official competency coverage, verified and provisional resources, interactive assessment, failed-attempt adaptation, restart, concurrent answers and module isolation. The existing suite checks storage recovery, notes, automation, authorization and Telegram/WhatsApp independence.
 
 ## Current limitations
 
 - The Mac must remain powered on, awake, online, and signed into Codex for messaging and scheduled delivery.
 - Sleep is handled through bounded same-day catch-up; stale daily messages are not replayed indefinitely.
 - Research quality depends on accessible sources. Inaccessible pages and videos without inspected transcripts remain unverified.
+- The agent can review redacted commands, artifacts or output and check the syntax of submitted JSON locally. It does not execute learner-provided commands or treat claimed results as independently validated.
+- The CKAD practice assumes a compatible kind cluster and kubectl. Later labs that exercise Ingress, NetworkPolicy or metrics also need a local controller, compatible CNI or metrics service respectively.
 - Scheduled delivery targets one selected channel at a time, although interactive use works on both.
 - Live Telegram and WhatsApp delivery requires the owner's credentials and cannot be verified with synthetic fixtures alone.

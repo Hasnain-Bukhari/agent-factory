@@ -1,6 +1,6 @@
 # Knowledge Agent — Development Roadmap
 
-**Status:** M1–M6 and dual-channel compatibility implemented; live Telegram/WhatsApp delivery pending credentials | **Target:** Local, single-user agent | **Approach:** KISS
+**Status:** M1–M7 and dual-channel compatibility implemented. Live Telegram and WhatsApp delivery remains unverified. **Target:** Local, single-user agent.
 
 This is the living development roadmap for `knowledge-agent`, a standalone sibling of `finance-agent`. It is the first file in the project and the reference for every implementation milestone. Do not modify the Finance Agent or introduce shared infrastructure to build this agent.
 
@@ -151,6 +151,17 @@ Complete one milestone at a time. Each milestone must work before moving to the 
 - Send the complete current-day lesson on schedule for each active plan; repeat until explicit day completion and advance no earlier than the next local day.
 - Persist independent program schedules, retain channel isolation and bounded delivery recovery, and verify with synthetic multi-program tests.
 
+### M7 — Research-driven mentoring
+
+- [x] Connect chat intake, current official curriculum evidence, a complete milestone/week/day plan and topic-specific resource preparation.
+- [x] Deliver short practical lessons and persist a one-question-at-a-time assessment with evidence, remediation and spaced revision.
+- [x] Keep module state isolated, preserve legacy records, and retain historical work during resource or curriculum checks.
+- [x] Verify the CKAD v1.37 example covers all 24 curriculum competencies across 112 day slots, with reviewed Week 1 resources and a complete Day 1 lesson.
+
+**Audit.** The original planning call had no research inputs and its schema capped the schedule at 50 tasks. Lesson generation selected the first reviewed sources in a module, and the natural chat path sent ordinary requests to tutoring without invoking planning or resuming a lesson. The one-answer assessment stored understanding separately from completion, so weak results could not drive a retry or alter future practice.
+
+**Verification (2026-12-05).** The full smoke suite and focused mentor tests cover planning, source relevance and unavailable research, assessment restart, concurrent writes, failure and remedy, submitted JSON evidence and isolation across modules. A live Codex tutoring turn and five-question failed assessment ran in a separate test profile. An independent HTTP module produced a plan and an inspected MDN lesson. CKAD was created in the owner's memory with a fresh Day 1. A disposable kind cluster and matching Kubernetes v1.37.0 client verified the isolated context, API readiness endpoint and Ready control-plane node. The temporary cluster was deleted afterward.
+
 ## 5. Skill quality standard
 
 The eight planned skills are: learning-architect, deep-research, content-intelligence, personal-tutor, knowledge-assessment, knowledge-consolidation, memory-intelligence and learning-management.
@@ -169,4 +180,4 @@ Multiple autonomous agents, database/vector infrastructure, knowledge graphs, cu
 - Keep changes small and demonstrate the milestone's actual behavior. Update the checkboxes in this file as work is verified.
 - Do not generate separate plans, audit reports, test reports or redundant documentation by default. Record important decisions or blockers briefly in this roadmap.
 - Ask the owner before expanding scope, adding a significant dependency or changing the architecture. Never silently mark an incomplete capability as done.
-- M1–M6 and the owner-approved dual-channel compatibility scope are complete. Only credentialed Telegram and WhatsApp delivery smoke tests remain pending; do not add further scope without owner approval.
+- Further milestones require the owner's approval.

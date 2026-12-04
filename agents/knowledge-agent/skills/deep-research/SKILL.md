@@ -15,11 +15,11 @@ Use this skill only to find and compare evidence for a selected learning program
 
 ## Workflow
 
-1. Discover real candidate articles, official documentation, videos, papers, and repositories with the enabled research tool. Discovery does not mean inspection.
+1. Discover real candidate curricula, articles, official documentation, videos, repositories, courses and labs using the enabled research tool. Treat discovery as a list of leads.
 2. Prefer primary and current sources. Use secondary sources when they make difficult material more suitable for the learner.
 3. Recommend only sources the runtime successfully retrieved and the content-intelligence workflow inspected.
 4. Cross-check important claims across reviewed sources. Mark single-source claims, disagreements, and possible staleness plainly.
-5. Return specific sections or timestamps, learning objectives, and estimated effort that fit the learner's available time.
+5. Assign the strongest source that directly teaches the exact daily objective. Give its verified title and location, type, access cost, section duration and practical relevance. Use a timestamp only from inspected timed text.
 
 ## Quality and failure behavior
 

@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { readJson, readJsonl, writeMarkdown } from './storage.mjs';
+import { renderMentoredRoadmapMarkdown } from './mentor.mjs';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_QUERY_LENGTH = 1_000;
@@ -152,6 +153,7 @@ function renderDailyNote(program, date, result, events, activityTasks, questions
 }
 
 function renderRoadmap(program) {
+  if (program.learning) return renderMentoredRoadmapMarkdown(program);
   const completed = new Set(program.progress?.completed_task_ids || []);
   const lines = [`# ${oneLine(program.title)} — Roadmap`, '', `Status: ${program.status}`, '', '## Milestones', ''];
   for (const milestone of program.milestones) lines.push(`- ${oneLine(milestone.title)} — ${oneLine(milestone.outcome)}`);
@@ -201,8 +203,9 @@ function excerpt(text, queryTokens) {
 export function createConsolidationService({ files, programs, provider, profile, now = () => new Date() }) {
   if (!files?.programsDir || !programs?.read) throw new Error('Program storage is required for consolidation.');
 
-  async function resourceRecords(programId) {
-    return (await readJson(resourcesFile(files, programId), { version: 1, sources: [], queries: [] })).sources;
+  async function resourceRecords(program) {
+    const { sources } = await readJson(resourcesFile(files, program.id), { version: 1, sources: [], queries: [] });
+    return [...sources, ...Object.values(program.learning?.resources || {})];
   }
 
   async function consolidate({ program: reference, date, instructions = '' }) {
@@ -214,15 +217,18 @@ export function createConsolidationService({ files, programs, provider, profile,
     const understanding = program.understanding.filter(item => dayMatches(item.assessed_at, day, learner.timezone)).slice(-25);
     const questions = program.open_questions.filter(item => dayMatches(item.created_at, day, learner.timezone) || dayMatches(item.resolved_at, day, learner.timezone));
     const tasks = program.daily_tasks.filter(item => dayMatches(item.completed_at, day, learner.timezone));
-    if (!events.length && !understanding.length && !questions.length && !tasks.length) throw new Error(`No learning activity exists for ${day}.`);
-    const eventSourceIds = new Set(events.flatMap(event => event.source_ids || []).slice(0, 12));
-    const sources = (await resourceRecords(program.id)).filter(source => eventSourceIds.has(source.id) && source.access_status === 'reviewed');
+    const attempts = (program.learning?.attempts || []).filter(attempt => dayMatches(attempt.completed_at, day, learner.timezone)).slice(-8);
+    if (!events.length && !understanding.length && !questions.length && !tasks.length && !attempts.length) throw new Error(`No learning activity exists for ${day}.`);
+    const assigned = attempts.map(attempt => program.learning.lessons[attempt.task_id]?.primary?.source_id);
+    const eventSourceIds = new Set([...assigned, ...events.flatMap(event => event.source_ids || [])].filter(Boolean).slice(0, 12));
+    const sources = (await resourceRecords(program)).filter(source => eventSourceIds.has(source.id) && source.access_status === 'reviewed');
     const raw = await provider.consolidateKnowledge({ instructions, context: {
       learner: { learning_preferences: learner.learning_preferences },
       program: { id: program.id, title: program.title, goal: program.goal },
       date: day,
       tasks,
       understanding,
+      assessment_summaries: attempts.map(({ summary, score, outcome, next_action }) => ({ summary, score, outcome, next_action })),
       open_questions: questions,
       session_events: events,
       reviewed_sources: sources.map(source => ({ id: source.id, title: source.title, final_url: source.final_url, sections: source.sections, summary: source.summary }))
@@ -291,7 +297,7 @@ export function createConsolidationService({ files, programs, provider, profile,
   async function complete(reference, instructions = '') {
     if (!provider?.summarizeProgram) throw new Error('The configured provider does not support final program summaries.');
     const program = await programs.read(reference);
-    const resources = await resourceRecords(program.id);
+    const resources = await resourceRecords(program);
     const notes = Array.isArray(program.progress?.notes) ? program.progress.notes.slice(-50) : [];
     const noteExcerpts = [];
     for (const note of notes.slice(-12)) {
@@ -299,8 +305,9 @@ export function createConsolidationService({ files, programs, provider, profile,
       try { noteExcerpts.push({ date: note.date, excerpt: oneLine((await readFile(file, 'utf8')).slice(0, 2_000)) }); } catch (error) { if (error.code !== 'ENOENT') throw error; }
     }
     const raw = await provider.summarizeProgram({ instructions, context: {
-      program: { id: program.id, title: program.title, goal: program.goal, tasks: program.daily_tasks },
+      program: { id: program.id, title: program.title, goal: program.goal, tasks: program.daily_tasks.map(({ id, title, status, learning_status }) => ({ id, title, status, learning_status })) },
       understanding: program.understanding.slice(-50),
+      assessment_summaries: (program.learning?.attempts || []).slice(-30).map(({ summary, score, outcome }) => ({ summary, score, outcome })),
       knowledge_gaps: (program.knowledge_gaps || []).slice(-50),
       open_questions: program.open_questions.filter(item => item.status === 'open').slice(-50),
       notes: noteExcerpts,

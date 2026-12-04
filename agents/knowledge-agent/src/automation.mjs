@@ -304,12 +304,14 @@ export function createAutomationService({ files, programs, provider, profile, no
       if (!pending.length) continue;
       const day = Math.min(...pending.map(task => task.day_number));
       const tasks = pending.filter(task => task.day_number === day);
+      if (tasks[0]?.kind === 'rest') continue;
       const resources = await readJson(resourcesFile(files, state.id), { version: 1, sources: [], queries: [] });
+      const assigned = state.learning ? tasks.map(task => state.learning.resources[state.learning.lessons[task.id]?.primary?.source_id]).filter(Boolean) : resources.sources;
       result.push({
         id: state.id, title: state.title, goal: state.goal, priority: state.priority, time_budget_minutes: state.time_budget_minutes,
         tasks, open_questions: state.open_questions.filter(item => item.status === 'open').slice(-8),
         knowledge_gaps: (state.knowledge_gaps || []).filter(item => item.status === 'open').slice(-8),
-        sources: resources.sources.filter(item => item.access_status === 'reviewed').slice(-MAX_SOURCES_PER_PROGRAM)
+        sources: assigned.filter(item => item.access_status === 'reviewed').slice(-MAX_SOURCES_PER_PROGRAM)
       });
     }
     return result;
@@ -345,12 +347,13 @@ export function createAutomationService({ files, programs, provider, profile, no
     for (const candidate of adjacentUtcDates(date)) events.push(...await readJsonl(sessionFile(files, program.id, candidate)));
     const daily = events.filter(event => dayInTimezone(event.at, date, timezone));
     const completed = program.daily_tasks.filter(task => task.completed_at && dayInTimezone(task.completed_at, date, timezone));
+    const attempts = (program.learning?.attempts || []).filter(attempt => dayInTimezone(attempt.completed_at, date, timezone));
     return {
-      id: program.id, title: program.title, activity_count: daily.length, completed,
+      id: program.id, title: program.title, activity_count: daily.length + attempts.length, completed,
       pending_count: program.daily_tasks.filter(task => task.status === 'pending').length,
       open_questions: program.open_questions.filter(item => item.status === 'open').length,
       open_gaps: (program.knowledge_gaps || []).filter(item => item.status === 'open').length,
-      has_activity: daily.length > 0 || completed.length > 0
+      has_activity: daily.length > 0 || completed.length > 0 || attempts.length > 0
     };
   }
 

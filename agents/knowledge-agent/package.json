@@ -19,6 +19,6 @@
     "whatsapp:stop": "node src/whatsapp.mjs stop",
     "channels:start": "npm run telegram:start && npm run whatsapp:start",
     "channels:stop": "npm run telegram:stop && npm run whatsapp:stop",
-    "test": "node --test test/smoke.test.mjs"
+    "test": "node --test"
   }
 }

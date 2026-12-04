@@ -1,6 +1,8 @@
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { readJson, updateJson, writeJson } from './storage.mjs';
+import { readJson, updateJson, writeJson, writeMarkdown } from './storage.mjs';
+import { validateMentoredPlan } from './learning-plan.mjs';
+import { renderMentoredRoadmapMarkdown } from './mentor.mjs';
 
 const STATUSES = new Set(['active', 'paused', 'completed', 'archived']);
 const MAX_TEXT_LENGTH = 2_000;
@@ -74,7 +76,7 @@ function uniqueId(title, ids) {
   throw new Error('Could not allocate a unique program ID.');
 }
 
-function cleanPlan(plan, budget, duration) {
+function cleanPlan(plan, budget, weekend, duration) {
   if (!plan || typeof plan !== 'object' || Array.isArray(plan)) throw new Error('Planner returned an invalid program plan.');
   const title = requiredText(plan.title, 'plan.title');
   if (!Array.isArray(plan.roadmap) || !plan.roadmap.length) throw new Error('Planner must return a non-empty roadmap.');
@@ -90,16 +92,21 @@ function cleanPlan(plan, budget, duration) {
     title: requiredText(item?.title, `milestones[${index}].title`),
     outcome: requiredText(item?.outcome, `milestones[${index}].outcome`)
   }));
+  const mentored = plan.mentoring ? validateMentoredPlan(plan, budget, weekend, duration) : null;
   const milestoneIds = new Set(milestones.map(item => item.id));
-  const dailyTasks = plan.daily_tasks.map((item, index) => {
+  const dailyTasks = (mentored?.tasks || plan.daily_tasks).map((item, index) => {
     const minutes = Number(item?.estimated_minutes);
-    if (!Number.isInteger(minutes) || minutes < 1 || minutes > budget) {
+    if (!mentored && (!Number.isInteger(minutes) || minutes < 1 || minutes > budget)) {
       throw new Error(`daily_tasks[${index}].estimated_minutes must fit the daily time budget.`);
     }
     const milestoneId = typeof item.milestone_id === 'string' && milestoneIds.has(item.milestone_id)
       ? item.milestone_id
       : milestones[Math.min(index, milestones.length - 1)].id;
     return {
+      ...(mentored ? {
+        kind: item.kind, week: item.week, competencies: item.competencies, assesses: item.assesses,
+        practice: item.practice, check: item.check, learning_status: 'not_started'
+      } : {}),
       id: `task-${index + 1}`,
       day_number: Number(item?.day_number),
       milestone_id: milestoneId,
@@ -121,10 +128,10 @@ function cleanPlan(plan, budget, duration) {
   }
   const minutesByDay = new Map();
   for (const task of dailyTasks) minutesByDay.set(task.day_number, (minutesByDay.get(task.day_number) || 0) + task.estimated_minutes);
-  for (const [day, minutes] of minutesByDay) {
+  for (const [day, minutes] of mentored ? [] : minutesByDay) {
     if (minutes > budget) throw new Error(`Day ${day} exceeds the daily time budget (${minutes}/${budget} minutes).`);
   }
-  return { title, roadmap, milestones, daily_tasks: dailyTasks };
+  return { title, roadmap, milestones, daily_tasks: dailyTasks, ...(mentored ? { learning: mentored.learning } : {}) };
 }
 
 function stateFile(files, id) {
@@ -228,7 +235,10 @@ export function createProgramService({ files, planProgram, priorKnowledge }) {
       const goal = requiredText(input.goal, 'goal');
       const currentKnowledge = requiredText(input.current_knowledge, 'current_knowledge');
       const budget = timeBudget(input.time_budget_minutes);
+      const weekend = timeBudget(input.weekend_minutes ?? budget);
+      const studyPreferences = optionalText(input.study_preferences, 'study preferences');
       const deadline = deadlineValue(input.deadline);
+      const startDate = deadlineValue(input.start_date);
       const duration = durationDays(input.duration_days);
       const priority = priorityValue(input.priority);
       if (typeof planProgram !== 'function') throw new Error('A program planner is required to create a program.');
@@ -237,10 +247,12 @@ export function createProgramService({ files, planProgram, priorKnowledge }) {
         goal,
         current_knowledge: currentKnowledge,
         time_budget_minutes: budget,
+        weekend_minutes: weekend,
+        study_preferences: studyPreferences,
         deadline,
         duration_days: duration,
         relevant_prior_knowledge: relevantPriorKnowledge
-      }), budget, duration);
+      }), budget, weekend, duration);
       const now = new Date().toISOString();
       let created;
       await updateJson(files.programsFile, { version: 1, selected_program_id: null, programs: [] }, async current => {
@@ -251,6 +263,7 @@ export function createProgramService({ files, planProgram, priorKnowledge }) {
           title: plan.title,
           goal,
           current_knowledge: currentKnowledge,
+          study_preferences: studyPreferences,
           time_budget_minutes: budget,
           deadline,
           duration_days: duration,
@@ -259,6 +272,7 @@ export function createProgramService({ files, planProgram, priorKnowledge }) {
           roadmap: plan.roadmap,
           milestones: plan.milestones,
           daily_tasks: plan.daily_tasks,
+          ...(plan.learning ? { learning: plan.learning, start_date: startDate, study_preferences: studyPreferences } : {}),
           progress: { completed_task_ids: [], notes: [], last_consolidated_date: null, final_summary: null },
           understanding: [],
           open_questions: [],
@@ -267,7 +281,10 @@ export function createProgramService({ files, planProgram, priorKnowledge }) {
           updated_at: now
         };
         await writeJson(stateFile(files, id), created);
+        if (created.learning) await writeMarkdown(path.join(files.programsDir, id, 'notes', 'roadmap.md'), renderMentoredRoadmapMarkdown(created));
         return {
+          ...current,
+          ...current,
           version: 1,
           selected_program_id: current.selected_program_id || id,
           programs: [...current.programs, summaryFromState(created)]
@@ -283,6 +300,16 @@ export function createProgramService({ files, planProgram, priorKnowledge }) {
 
     resolve,
     read: readProgram,
+    async getDraft() { return (await registry()).learning_draft || null; },
+    saveDraft(draft) { return updateJson(files.programsFile, {}, current => ({ ...current, learning_draft: draft })); },
+    async updateLearning(reference, update) {
+      const program = await resolve(reference);
+      return updateJson(stateFile(files, program.id), {}, current => {
+        const state = learningState(current);
+        if (!state.learning || state.status !== 'active') throw new Error('Choose an active mentored program first.');
+        return update(state, new Date().toISOString());
+      });
+    },
 
     async selected() {
       const current = await registry();
@@ -372,6 +399,7 @@ export function createProgramService({ files, planProgram, priorKnowledge }) {
       let changed;
       const state = await persistProgram(program.id, (current, now) => {
         const task = resolveTask(current, taskReference);
+        if (current.learning) throw new Error('Mentored sessions advance through assessment. Say “start assessment” or “finish rest day”.');
         changed = { ...task, status, completed_at: status === 'completed' ? now : null };
         const completed = new Set(current.progress?.completed_task_ids || []);
         if (status === 'completed') completed.add(task.id); else completed.delete(task.id);
