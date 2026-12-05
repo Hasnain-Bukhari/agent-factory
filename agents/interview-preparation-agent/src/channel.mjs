@@ -97,7 +97,9 @@ export function createChannelBoundary({
 
     let response;
     try {
-      response = await agent.reply(envelope.text);
+      const scope = `channel-${createHash('sha256')
+        .update(JSON.stringify([channel, envelope.senderId, envelope.conversationId])).digest('hex')}`;
+      response = await agent.reply(envelope.text, scope);
       if (typeof response !== 'string' || !response.trim()) throw new Error('Agent returned an empty reply.');
     } catch {
       try {

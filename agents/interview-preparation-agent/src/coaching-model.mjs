@@ -40,7 +40,7 @@ const TASKS = {
   },
   assess: {
     skill: 'performance-analysis',
-    instruction: 'Assess only the supplied answers using the scoped interview task. For each observed dimension, score from 1 to 4: 1 material incorrectness, 2 partial evidence, 3 independent interview-level evidence, 4 strong evidence under changed constraints. Use 0 with an empty quote for an unobserved dimension. Cite a verbatim excerpt and the exact 1-based answer number for every observed dimension. State the observed strength or missing concept and a concrete next exercise. Never give passing readiness for study, confidence, inferred experience, or a supplied hint. An authentic behavioral example must come from the candidate. Include 3–7 dimensions.',
+    instruction: 'Assess only the supplied answers using the scoped interview task. For a review across topics, evaluate each answer against its own question and labeled topic, and sample as many answered topics as the evidence supports. For each observed dimension, score from 1 to 4: 1 material incorrectness, 2 partial evidence, 3 independent interview-level evidence, 4 strong evidence under changed constraints. Use 0 with an empty quote for an unobserved dimension. Cite a verbatim excerpt and the exact 1-based answer number for every observed dimension. State the observed strength or missing concept and a concrete next exercise. Never give passing readiness for study, confidence, inferred experience, or a supplied hint. An authentic behavioral example must come from the candidate. Include 3–7 dimensions.',
     schema: record({ findings: list(record({
       dimension: choice(DIMENSIONS), score: integer(0, 4), turn: integer(0, 8),
       quote: { type: 'string', maxLength: 240 }, feedback: text(340), next: text(300)

@@ -1,12 +1,16 @@
 import path from 'node:path';
 import { createStableId, readJson, updateJson, writeJson } from './storage.mjs';
 import { TOPICS, TRACKS, matchingTopics } from './coaching-topics.mjs';
-import { age, dateOffset, focusOf, makePlan, readiness, renderRoadmap, renderTask, todayCandidates, topicFor } from './coaching-plan.mjs';
+import { age, dateOffset, focusOf, makePlan, planDay, planInput, readiness, renderRoadmap, renderTask, todayCandidates, topicFor } from './coaching-plan.mjs';
 import { coachingModel } from './coaching-model.mjs';
 import { readingLink, renderReadings, researchReadings } from './coaching-research.mjs';
-import { assess, learnFromSession, mockSession, nextQuestion, opening, report } from './coaching-mock.mjs';
+import { assess, learnFromSession, mockSession, nextQuestion, opening, report, reviewQuestion } from './coaching-mock.mjs';
 
 const HELP = `Interview preparation
+“I want to prepare for a senior software engineer coding interview in one month” · confirm with yes
+“What should I prepare today?” · then say “I’ve done today’s task”
+“Review the last two weeks” · start a review mock with your recorded topics
+
 /coach-profile · inspect settings
 /coach-profile minutes 60 · change the daily budget
 /tracks · list tracks and starting diagnostics
@@ -32,10 +36,15 @@ const KEY = /^[a-z0-9][a-z0-9_-]{0,100}$/;
 const DATE = /^\d{4}-\d\d-\d\d$/;
 const REGISTRY_FIELDS = ['profile', 'tracks', 'progress', 'sources'];
 const MOCK_ID = /^coaching-mock_[0-9a-f-]{36}$/;
+const NUMBER = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, six: 6, twelve: 12 };
+const DURATION = '(\\d+|a|an|one|two|three|four|six|twelve)[ -]+(days?|weeks?|months?)';
+const TIMED_GOAL = new RegExp(`^(.+?)[, ]+(?:in|within|over|for|during) +${DURATION}$`, 'i');
+const TIMED_REVIEW = new RegExp(`^(?:please )?(?:review|test me on|quiz me on) (?:what i (?:studied|practiced|learnt|learned) )?(?:in |over |from )?(?:(?:the )?(?:last|past|previous) )?(?:${DURATION}|(week|month))$`, 'i');
+const durationDays = (count, unit) => (NUMBER[count] || Number(count)) * (/^m/i.test(unit) ? 30 : /^w/i.test(unit) ? 7 : 1);
 
 function initialState() {
   return { version: 1, basis: 0, profile: DEFAULT_PROFILE, tracks: {}, companies: [], progress: {},
-    sources: {}, pending: [], activeMock: null, sessions: [], lastActivity: null };
+    sources: {}, pending: [], dialogs: {}, activeMock: null, sessions: [], lastActivity: null };
 }
 
 function validate(state) {
@@ -53,6 +62,8 @@ function validate(state) {
       state.sessions.some(session => !MOCK_ID.test(session?.id) || !Number.isInteger(session.turnCount))) {
     throw new Error('Coaching memory is invalid. Review recovery before continuing.');
   }
+  state.dialogs ??= {};
+  if (typeof state.dialogs !== 'object' || Array.isArray(state.dialogs)) throw new Error('Coaching conversation memory is invalid.');
   return state;
 }
 
@@ -88,13 +99,25 @@ function budget(input) {
 function parseAction(message) {
   const explicit = COMMAND.exec(message);
   if (explicit) return [explicit[1].toLowerCase(), explicit[2]?.trim() || ''];
-  const today = /^(?:what should i (?:prepare|study|practice) today|what(?:'s| is) (?:my )?(?:plan|prep) for today)[.?]?$/i.exec(message);
+  const text = message.replace(/[.!?,]+\s*$/, '').replace(/[’‘]/g, "'").trim();
+  if (/^yes$/i.test(text)) return ['confirm', 'yes'];
+  if (/^no$/i.test(text)) return ['confirm', 'no'];
+  const today = /^(?:what should i (?:prepare|study|practice) today|what(?:'s| is) (?:my )?(?:plan|prep) for today)$/i.exec(text);
   if (today) return ['today', ''];
-  const plan = /^(?:please\s+)?(?:make|create|give me|build)\s+(?:me\s+)?(?:an?\s+)?(?:(?:interview |study )?plan (?:for |over )?)?(\d+|one|two|three|four|six|twelve)[ -]*(days?|weeks?|months?)\s+(?:of |for |on )?(.+?)[.!?]?$/i.exec(message);
+  const plan = /^(?:please\s+)?(?:make|create|give me|build)\s+(?:me\s+)?(?:an?\s+)?(?:(?:interview |study )?plan (?:for |over )?)?(\d+|one|two|three|four|six|twelve)[ -]*(days?|weeks?|months?)\s+(?:plan (?:for |on )?|of |for |on )?(.+)$/i.exec(text);
   if (plan) {
-    const number = { one: 1, two: 2, three: 3, four: 4, six: 6, twelve: 12 }[plan[1].toLowerCase()] || plan[1];
-    return ['plan', `${number} ${plan[2]} | ${plan[3]}`];
+    return ['offer-plan', `${NUMBER[plan[1].toLowerCase()] || plan[1]} ${plan[2]} | ${plan[3]}`];
   }
+  const goal = /^(?:i (?:want|need|would like) to (?:prepare|practice|study)|help me prepare|i(?:'m| am) preparing)\s+(?:for\s+)?(.+)$/i.exec(text);
+  const timed = goal && TIMED_GOAL.exec(goal[1]);
+  if (timed) return ['offer-plan', `${NUMBER[timed[2].toLowerCase()] || timed[2]} ${timed[3]} | ${timed[1]}`];
+  const review = TIMED_REVIEW.exec(text);
+  if (review) return ['review-mock', String(durationDays(review[1]?.toLowerCase() || 'one', review[2] || review[3]))];
+  const finished = /^(?:i(?:'ve|'m| have| am)?\s+)?(?:done|finished|completed)(?:\s+(?:with\s+)?(.+))?$/i.exec(text);
+  if (finished) return ['offer-daily', finished[1] || ''];
+  if (/^(?:(?:can i have|give me) a hint|hint|a hint please)$/i.test(text)) return ['hint', ''];
+  if (/^(?:(?:stop|end|finish) (?:the |this )?(?:mock|review)(?: interview)?|end the session)$/i.test(text)) return ['finish', ''];
+  if (/^(?:resume|continue) (?:the |my )?(?:mock|review)$/i.test(text)) return ['mock', ''];
   const research = /^(?:please\s+)?(?:find|show me|give me|suggest|recommend)\s+(?:(?:verified|current|some)\s+){0,2}(?:learning materials|learning resources|study materials|study resources)\s+(?:for|on)\s+(.+?)[.!?]?$/i.exec(message);
   if (research) return ['research', research[1]];
   const mock = /^(?:please\s+)?(?:start|run|conduct)\s+(?:an?\s+)?(?:(strict|practice|quick)\s+)?mock interview\s+(?:for|on|about)\s+(.+?)[.!?]?$/i.exec(message);
@@ -150,6 +173,80 @@ function resolveTopic(query, state) {
 
 function progressFor(state, key) {
   return state.progress[key] ??= { study: 0, day: null, last_action: null, notes: [], observations: [], weaknesses: {} };
+}
+
+function recordStudy(state, key, day, note = '') {
+  const progress = progressFor(state, key);
+  const existing = progress.notes.find(item => item.day === day);
+  if (existing) {
+    if (note && !existing.insights.includes(note)) existing.insights.push(note);
+  } else {
+    progress.study += 1;
+    progress.notes.push({ day, insights: note ? [note] : [] });
+  }
+  if (!progress.day || day >= progress.day) {
+    progress.day = day;
+    progress.last_action = 'study';
+  }
+  if (!state.lastActivity || day > state.lastActivity) state.lastActivity = day;
+}
+
+function activatePlan(state, plan) {
+  const owner = plan.company ? state.companies.find(item => item.id === plan.company) :
+    (state.tracks[plan.track] ??= newTrack(plan.track));
+  if (owner.plan) (owner.previousPlans ??= []).push(owner.plan);
+  owner.plan = plan;
+  if (!plan.company) {
+    owner.status = 'active';
+    owner.topics = [...new Set([...matchingTopics(plan.track), ...plan.units])];
+  }
+  state.basis += 1;
+}
+
+function dialogFor(state, scope, day) {
+  if (state.dialogs[scope]?.day !== day) state.dialogs[scope] = { day, daily: [], offer: null };
+  return state.dialogs[scope];
+}
+
+function reviewTopics(state, topics, from, day) {
+  const inWindow = date => date >= from && date <= day;
+  const lastDates = new Map();
+  function add(key, date) {
+    if (Object.hasOwn(topics, key) && inWindow(date) && date > (lastDates.get(key) || '')) lastDates.set(key, date);
+  }
+  for (const [key, progress] of Object.entries(state.progress)) {
+    for (const item of [...progress.notes, ...progress.observations]) add(key, item.day);
+  }
+  for (const item of state.sessions) {
+    if (item.turnCount) {
+      const date = dateInZone(new Date(item.finished), state.profile.timezone);
+      for (const key of item.reviewKeys || [item.key]) add(key, date);
+    }
+  }
+  const gaps = key => Math.max(0, ...Object.values(state.progress[key]?.weaknesses || {})
+    .filter(item => inWindow(item.day)).map(item => item.count));
+  return [...lastDates].sort(([first, firstDate], [second, secondDate]) =>
+    gaps(second) - gaps(first) || secondDate.localeCompare(firstDate)).map(([key]) => key);
+}
+
+function updateMockProgress(state, session) {
+  if (!session.turns.length) return;
+  const day = dateInZone(new Date(session.finished), state.profile.timezone);
+  const keys = session.review ? session.review.cards.slice(0, session.turns.length).map(card => card.key) : [session.key];
+  keys.forEach((key, index) => {
+    const progress = progressFor(state, key);
+    const sample = session.review ? {
+      ...session, turns: [session.turns[index]],
+      assessment: session.assessment?.filter(finding => finding.turn === index + 1)
+    } : session;
+    learnFromSession(progress, sample, day);
+    if (!progress.day || day >= progress.day) {
+      progress.day = day;
+      progress.last_action = 'mock';
+    }
+  });
+  if (session.daily && session.turns.length >= session.limit) recordStudy(state, session.daily.key, session.daily.day);
+  if (!state.lastActivity || day > state.lastActivity) state.lastActivity = day;
 }
 
 function showCompany(company, state, day) {
@@ -260,7 +357,7 @@ export function createCoaching({ memoryDir, agentDir, policy, provider, time = (
     return showCompany(saved.companies.find(item => item.id === id), saved, day);
   }
 
-  async function today(input, state, day) {
+  async function today(input, state, day, scope) {
     let available = input ? budget(input) : state.profile.minutes;
     const parts = [`**${day}** · ${available} min available`];
     if (state.lastActivity && age(day, state.lastActivity) >= 60) {
@@ -298,7 +395,7 @@ export function createCoaching({ memoryDir, agentDir, policy, provider, time = (
       const left = queue.length - selected.length;
       const minutes = left === 1 ? available : Math.min(available - (left - 1) * 15, Math.ceil(available / left / 5) * 5);
       const note = item.companies.length > 1 ? `shared by ${item.companies.join(', ')}. ${item.why}` : item.why;
-      parts.push(renderTask(item.key, item.topic, item.kind, minutes, day, state, note));
+      parts.push(renderTask(item.key, item.topic, item.kind, minutes, day, state, note, true));
       selected.push(item);
       available -= minutes;
     }
@@ -312,17 +409,31 @@ export function createCoaching({ memoryDir, agentDir, policy, provider, time = (
     }
     const remaining = candidates.length - selected.length;
     if (remaining) parts.push(`${remaining} other mapped topic(s) deferred to stay within the budget. Use /company for remaining company gaps.`);
+    const daily = selected.map(item => item.key);
+    if (daily.length || state.dialogs[scope]?.day === day) {
+      await change(current => {
+        const dialog = dialogFor(current, scope, day);
+        dialog.daily = daily;
+        if (dialog.offer?.kind === 'daily' && !daily.includes(dialog.offer.key)) dialog.offer = null;
+      });
+    }
+    if (selected.length) {
+      parts.push(`Start with ${selected[0].topic.title}. When you finish, say “I’ve done today’s task” for a short mock.`);
+    }
     return parts.join('\n\n');
   }
 
-  return async function reply(message) {
-    const action = parseAction(message);
+  return async function reply(message, scope = 'local') {
+    let action = parseAction(message);
+    if (!action && message.startsWith('/')) return null;
+    const state = await read();
+    if ((!action || action[0] === 'offer-daily') && state.activeMock?.chatScope === scope) action = ['answer', message];
     if (!action) return null;
     const [command, input] = action;
-    const state = await read();
     const now = time();
     const day = dateInZone(now, state.profile.timezone);
     const topics = allTopics(state);
+    const dialog = state.dialogs[scope]?.day === day ? state.dialogs[scope] : null;
     const [arg, label, amount] = input.split(/\s+/);
     const showProfile = profile => [
       `${profile.level} · ${profile.minutes} min/day · ${profile.timezone}`,
@@ -332,6 +443,69 @@ export function createCoaching({ memoryDir, agentDir, policy, provider, time = (
 
     switch (command) {
       case 'coach': return HELP;
+      case 'offer-plan': {
+        const { goal, duration, minutes } = planInput(input, state.profile.minutes);
+        const offer = { id: createStableId('confirmation'), kind: 'plan', input, basis: state.basis };
+        await change(current => {
+          if (current.basis !== state.basis) throw new Error('Preparation settings changed. Please ask for the plan again.');
+          dialogFor(current, scope, day).offer = offer;
+        });
+        return `Create and start a ${duration}-day plan for **${goal}** at ${minutes} min/day? Reply **yes** or **no**.`;
+      }
+      case 'offer-daily': {
+        const namedTopic = input && !/^(?:today|today'?s (?:task|practice)|the (?:task|exercise|practice)|my (?:task|exercise|practice)|it)$/i.test(input);
+        const key = namedTopic ? resolveTopic(input, state) :
+          dialog?.daily.find(item => !state.progress[item]?.notes.some(note => note.day === day));
+        if (!key || !Object.hasOwn(topics, key)) {
+          return 'Which task did you finish? Say “I finished” followed by its topic, or ask “What should I prepare today?”';
+        }
+        if (state.progress[key]?.notes.some(note => note.day === day)) return `Your study of **${topics[key].title}** is already recorded for today.`;
+        const offer = { id: createStableId('confirmation'), kind: 'daily', key };
+        await change(current => { dialogFor(current, scope, day).offer = offer; });
+        return `Ready for a short mock on **${topics[key].title}**? Reply **yes** to start or **no** to leave the task open. I’ll record it as done after you answer.`;
+      }
+      case 'confirm': {
+        const offer = dialog?.offer;
+        if (!offer) return state.activeMock?.chatScope === scope ? opening(state.activeMock) :
+          'There is nothing awaiting confirmation in this chat. Ask for a plan or today’s preparation to get started.';
+        if (input === 'no') {
+          await change(current => {
+            const live = dialogFor(current, scope, day);
+            if (live.offer?.id === offer.id) live.offer = null;
+          });
+          return offer.kind === 'plan' ? 'Plan request cancelled.' : 'The task is still open. Tell me when you’re ready for its mock.';
+        }
+        if (offer.kind === 'plan') {
+          if (state.basis !== offer.basis) return 'Your preparation settings changed. Ask for the plan again so I can confirm the updated details.';
+          const plan = await makePlan(offer.input, state, day, ask, createStableId('roadmap'));
+          let activated = false;
+          const saved = await change(current => {
+            const live = dialogFor(current, scope, day);
+            if (live.offer?.id !== offer.id || current.basis !== offer.basis) return;
+            activatePlan(current, plan);
+            live.daily = [planDay(plan, 1).key];
+            live.offer = null;
+            activated = true;
+          });
+          if (!activated) return 'That confirmation has changed or already been used. Ask “What should I prepare today?” to see your current work.';
+          return `Plan started.\n\n${renderRoadmap(plan, saved, day, 1, true)}\n\nWhen you finish Day 1’s task, say “I’ve done today’s task.”`;
+        }
+        if (state.activeMock) return 'You already have a mock in progress. Finish it first, then tell me when you’re ready for today’s mock.';
+        let started = false;
+        const session = mockSession(createStableId('coaching-mock'), offer.key, topics[offer.key],
+          'quick', now.toISOString(), state.profile.level);
+        session.chatScope = scope;
+        session.daily = { day, key: offer.key };
+        await change(current => {
+          const live = dialogFor(current, scope, day);
+          if (live.offer?.id !== offer.id || current.activeMock) return;
+          live.offer = null;
+          if (current.progress[offer.key]?.notes.some(note => note.day === day)) return;
+          current.activeMock = session;
+          started = true;
+        });
+        return started ? opening(session) : 'That task or mock has already been handled. Ask for today’s preparation or resume your current mock.';
+      }
       case 'coach-profile': {
         if (!input) return showProfile(state.profile);
         const saved = await change(current => {
@@ -390,22 +564,15 @@ export function createCoaching({ memoryDir, agentDir, policy, provider, time = (
           const preview = current.pending.find(item => item.plan.id === input);
           if (!preview || preview.basis !== current.basis || preview.day !== day) throw new Error('Preview expired or preparation settings changed. Generate a new plan.');
           const { plan } = preview;
-          const owner = plan.company ? current.companies.find(item => item.id === plan.company) :
-            (current.tracks[plan.track] ??= newTrack(plan.track));
-          if (owner.plan) (owner.previousPlans ??= []).push(owner.plan);
-          owner.plan = plan;
-          if (!plan.company) {
-            owner.status = 'active';
-            owner.topics = [...new Set([...matchingTopics(plan.track), ...plan.units])];
-          }
+          activatePlan(current, plan);
           current.pending = current.pending.filter(item => item !== preview);
-          current.basis += 1;
+          dialogFor(current, scope, day).daily = [planDay(plan, 1).key];
         });
         const company = saved.companies.find(item => item.plan?.id === input);
         const track = Object.keys(saved.tracks).find(key => saved.tracks[key].plan?.id === input);
         return `Roadmap accepted for ${company?.name || TRACKS[track]}. Use /today or /plan day ${company?.id || track} 1.`;
       }
-      case 'today': return today(input, state, day);
+      case 'today': return today(input, state, day, scope);
       case 'company': return companyAction(input, state, day);
       case 'learn':
       case 'revise': {
@@ -452,16 +619,7 @@ export function createCoaching({ memoryDir, agentDir, policy, provider, time = (
         const key = resolveTopic(keyInput.trim(), state);
         if (!key) throw new Error('Use /done TOPIC-KEY | optional insight.');
         const note = notes.length ? clean(notes.join('|'), 500, 'Learning insight') : '';
-        const saved = await change(current => {
-          const progress = progressFor(current, key);
-          if (!progress.notes.some(item => item.day === day)) progress.study += 1;
-          const existing = progress.notes.find(item => item.day === day);
-          if (existing && note && !existing.insights.includes(note)) existing.insights.push(note);
-          if (!existing) progress.notes.push({ day, insights: note ? [note] : [] });
-          progress.day = day;
-          progress.last_action = 'study';
-          current.lastActivity = day;
-        });
+        const saved = await change(current => recordStudy(current, key, day, note));
         return `Study recorded for ${topics[key].title}. Observed readiness · ${readiness(saved.progress[key], day)}.`;
       }
       case 'mock': {
@@ -474,8 +632,33 @@ export function createCoaching({ memoryDir, agentDir, policy, provider, time = (
         if (!key) throw new Error('Select a known topic or active company with mapped requirements.');
         const session = mockSession(createStableId('coaching-mock'), key, topics[key], mode,
           now.toISOString(), state.profile.level, company);
+        session.chatScope = scope;
         await change(current => {
           if (current.activeMock) throw new Error('A mock already started. Use /mock to resume.');
+          current.activeMock = session;
+        });
+        return opening(session);
+      }
+      case 'review-mock': {
+        if (state.activeMock) return 'A mock is already in progress. Say “Resume my mock” or “End the mock” before starting a review.';
+        const period = Number(input);
+        if (!Number.isInteger(period) || period < 1 || period > 365) return 'Choose a review period between one day and one year.';
+        const from = dateOffset(day, 1 - period);
+        const keys = reviewTopics(state, topics, from, day).slice(0, period <= 7 ? 3 : period <= 14 ? 4 : 5);
+        if (!keys.length) return `There’s no recorded study or mock practice from ${from} through ${day}. Ask what to prepare today to start building review material.`;
+        const cards = keys.map(key => {
+          const { title, exercise, questions } = topics[key];
+          const attempts = state.progress[key]?.observations.length || 0;
+          return { key, title, exercise, question: questions[attempts % questions.length] };
+        });
+        const session = mockSession(createStableId('coaching-mock'), keys[0], topics[keys[0]],
+          'practice', now.toISOString(), state.profile.level);
+        Object.assign(session, {
+          title: `Review of the last ${period} days`, mode: 'review', limit: cards.length, question: cards[0].question,
+          review: { from, through: day, cards }, chatScope: scope
+        });
+        await change(current => {
+          if (current.activeMock) throw new Error('A mock already started. Resume it before starting a review.');
           current.activeMock = session;
         });
         return opening(session);
@@ -485,7 +668,9 @@ export function createCoaching({ memoryDir, agentDir, policy, provider, time = (
         if (!session) throw new Error('Start or resume a mock with /mock.');
         if (session.lastHint?.question === session.question) return session.lastHint.text;
         const provided = await ask('hint', {
-          topic: session.title, question: session.question, previous: session.turns.at(-1)?.answer.slice(0, 1200) || ''
+          topic: session.review?.cards[session.turns.length].title || session.title,
+          question: session.question,
+          previous: session.review ? '' : session.turns.at(-1)?.answer.slice(0, 1200) || ''
         });
         const hint = provided && !/https?:\/\/|\n/.test(provided.hint) ? provided.hint :
           'Identify the constraint your answer depends on, then walk through a small example where that constraint fails.';
@@ -516,6 +701,8 @@ export function createCoaching({ memoryDir, agentDir, policy, provider, time = (
         if (finished) {
           session.finished ??= now.toISOString();
           session.assessment = await assess(ask, session);
+        } else if (session.review) {
+          session.question = session.review.cards[session.turns.length].question;
         } else {
           session.question = await nextQuestion(ask, { ...session, turns: session.turns.slice(0, -1) }, session.turns.at(-1).answer);
         }
@@ -527,7 +714,8 @@ export function createCoaching({ memoryDir, agentDir, policy, provider, time = (
           else {
             const receipt = {
               id: session.id, key: session.key, company: session.company, finished: session.finished,
-              turnCount: session.turns.length, revision: session.revision, assessment: session.assessment
+              turnCount: session.turns.length, revision: session.revision, assessment: session.assessment,
+              ...(session.review ? { reviewKeys: session.review.cards.slice(0, session.turns.length).map(card => card.key) } : {})
             };
             if (command === 'feedback') current.sessions[current.sessions.indexOf(original)] = receipt;
             else {
@@ -536,19 +724,10 @@ export function createCoaching({ memoryDir, agentDir, policy, provider, time = (
               current.sessions.push(receipt);
               current.activeMock = null;
             }
-            const progress = progressFor(current, session.key);
-            if (session.turns.length) {
-              const sessionDay = dateInZone(new Date(session.finished), current.profile.timezone);
-              learnFromSession(progress, session, sessionDay);
-              if (!progress.day || sessionDay >= progress.day) {
-                progress.day = sessionDay;
-                progress.last_action = 'mock';
-              }
-              if (!current.lastActivity || sessionDay > current.lastActivity) current.lastActivity = sessionDay;
-            }
+            updateMockProgress(current, session);
           }
         });
-        return finished ? report(session, saved.progress[session.key], day) : session.question;
+        return finished ? report(session, saved.progress[session.key], day) : session.review ? reviewQuestion(session) : session.question;
       }
       case 'review': {
         const period = input ? Number(input) : 30;

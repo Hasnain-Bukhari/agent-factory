@@ -40,12 +40,16 @@ node interview-preparation.mjs name:reset
 
 Send any of these messages through `npm run chat -- --message "MESSAGE"` or an enabled private channel.
 
+1. **Start a plan.** Say “I want to prepare for a senior software engineer coding and DSA interview in one month.” The agent confirms the goal, duration, and time budget before it creates anything. Reply **yes** in the same chat to create and activate the plan.
+2. **Prepare today.** Ask “What should I prepare today?” When you finish the first task, say “I’ve done today’s task.” The agent names the topic and offers a brief mock. Reply **yes**, then type your answer normally. The agent records completion after the answer and reports readiness separately. Reply **no** to leave the task open.
+3. **Review regularly.** Say “Review the last week,” “Review the last two weeks,” or “Review the last month.” The agent gives the date range and asks one question at a time using study or practice recorded in the last 7, 14, or 30 days, including today. During a mock, say “Give me a hint” or “End the mock” as needed.
+
 | Goal | Message |
 |---|---|
 | Set experience and preferences | `/coach-profile level senior`, `/coach-profile years 9`, `/coach-profile skills C#, .NET, TypeScript, AWS`, `/coach-profile markets Japan, Singapore, Germany, Netherlands, Ireland, New Zealand` |
 | Set time and career direction | `/coach-profile minutes 60`, `/coach-profile timezone Asia/Bangkok`, `/coach-profile roles Staff Engineer, Platform Engineer` |
 | Manage a track | `/tracks`, `/track activate design`, `/track prioritize design 5`, `/track pause design`, `/track resume design`, `/track complete design` |
-| Create a roadmap | `Create a three-month senior backend interview preparation plan` or `/plan 12 weeks \| senior backend \| 60`, then `/accept ROADMAP_ID` |
+| Preview a roadmap manually | `/plan 12 weeks \| senior backend \| 60`, then `/accept ROADMAP_ID` |
 | Work on a specific day | `/today`, `/today 25` or `/plan day backend 12` |
 | Learn, revise and log study | `/learn kubernetes-scheduling`, `/revise kubernetes-scheduling`, `/done kubernetes-scheduling \| Insight` |
 | Inspect and discuss reading | `/research Kubernetes scheduling`, `/source HTTPS_URL` or `/reading kubernetes-scheduling \| What determines feasibility?` |
@@ -54,7 +58,7 @@ Send any of these messages through `npm run chat -- --message "MESSAGE"` or an e
 | Incorporate recruiter updates | `/company date PROCESS_ID \| YYYY-MM-DD`, `/company stage PROCESS_ID \| Recruiter confirmed a design round`, `/company intake PROCESS_ID \| New notes` |
 | Research public company information | `/company research PROCESS_ID \| PUBLIC COMPANY QUERY` |
 | Practice or run a strict mock | `/mock practice api-retries`, `/mock strict design`, `/mock quick distributed-transactions` or `/mock company PROCESS_ID`. Then use `/answer YOUR RESPONSE`, `/hint`, or `/finish`. |
-| Review progress and stale references | `/review` or `/review 90` |
+| Read a progress summary and check for stale references | `/review` or `/review 90` |
 
 An accepted roadmap has a time budget, weekly objectives, milestones, and an exercise and completion check for each day. The first day samples current ability. Later days include implementation, changed constraints, revision and timed rehearsal. Today's schedule allocates one budget across active tracks and companies, favors near interviews and recurring weaknesses, and records shared study once. Company views identify the original intake and keep recruiter-reported stages distinct from role-specific practice suggestions and public material.
 

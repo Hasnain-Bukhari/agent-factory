@@ -226,7 +226,7 @@ export async function createInterviewPreparationAgent({ agentDir, memoryDir, pro
     ...coachingOptions
   });
 
-  async function reply(value) {
+  async function reply(value, scope = 'local') {
     const message = validateMessage(value);
     if (/^campaign:/i.test(message)) {
       const match = /^campaign:(\S+)\s+([\s\S]+)$/i.exec(message);
@@ -267,7 +267,8 @@ export async function createInterviewPreparationAgent({ agentDir, memoryDir, pro
 
     if (asksForUnsupportedAction(message)) return ACTION_REPLY;
 
-    const coached = await coach(message);
+    if (scope !== 'local' && !/^channel-[0-9a-f]{64}$/.test(scope)) throw new Error('Invalid coaching conversation scope.');
+    const coached = await coach(message, scope);
     if (coached !== null) return coached;
 
     const profile = await readProfile(profileFile);

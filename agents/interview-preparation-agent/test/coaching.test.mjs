@@ -45,19 +45,105 @@ async function fixture(t, respond, inspection) {
 
 test('three-month onboarding produces a verified catalog Day 1 and every weekly milestone is reachable', async t => {
   const { agent, memory, dir } = await fixture(t);
-  const result = await agent.reply('Create a three-month senior backend interview preparation plan.');
+  const offer = await agent.reply('Create a three-month senior backend interview preparation plan.');
+  assert.match(offer, /90-day.*60 min\/day.*yes/s);
+  assert.equal(Object.keys((await memory()).tracks).length, 0);
+  const result = await agent.reply('yes');
   assert.match(result, /90 days.*60 min\/day/);
   assert.match(result, /Week 2.*Hash indexes/);
   assert.match(result, /Week 13/);
   assert.match(result, /rfc9110\.html#section-9\.2\.2/);
   assert.match(result, /Diagnostic|capacity|mock/i);
-  assert.equal(Object.keys((await memory()).tracks).length, 0);
+  assert.equal((await memory()).tracks.backend.status, 'active');
   assert.equal((await readdir(dir)).includes('mocks.json'), false);
-  await agent.reply(`/accept ${result.match(roadmapKey)[0]}`);
   const day90 = await agent.reply('/plan day backend 90');
   assert.match(day90, /Day 90.*2027-03-04/);
   assert.match(day90, /Mock interview/);
   await assert.rejects(agent.reply('/plan day backend 91'), /outside/);
+});
+
+test('a plain-language DSA goal waits for a plain yes before it generates and activates a plan', async t => {
+  const { agent, open, memory, requests } = await fixture(t);
+  const request = 'I want to prepare senior software engineer position for coding or DSA, in one month.';
+  const first = await agent.reply(request);
+  assert.match(first, /30-day plan.*coding or DSA.*yes/s);
+  assert.equal(requests.length, 0);
+  assert.deepEqual((await memory()).tracks, {});
+  assert.match(await agent.reply('no'), /cancelled/);
+  assert.match(await agent.reply('yes'), /nothing awaiting/i);
+  assert.deepEqual((await memory()).tracks, {});
+  await agent.reply(request);
+  const reopened = await open();
+  const started = await reopened.reply('Yes.');
+  assert.match(started, /Plan started.*Day 1/s);
+  const saved = await memory();
+  assert.equal(saved.tracks.dsa.status, 'active');
+  assert.ok(saved.tracks.dsa.plan.units.includes('live-coding'));
+  assert.ok(saved.tracks.dsa.plan.units.includes('heaps'));
+  await reopened.reply('yes');
+  assert.equal((await memory()).tracks.dsa.plan.id, saved.tracks.dsa.plan.id);
+});
+
+test('daily completion offers a mock and records done only after the ordinary answer', async t => {
+  const { agent, memory, open } = await fixture(t, ({ data }) => data.answers ? findings(data, 2) : null);
+  await agent.reply('/track activate dsa');
+  assert.match(await agent.reply('What should I prepare today?'), /Hash indexes and bounded windows/);
+  const first = await agent.reply('I have done');
+  assert.match(first, /Ready for a short mock.*Hash indexes.*yes/);
+  assert.match(await agent.reply('no'), /still open/);
+  assert.deepEqual((await memory()).progress, {});
+  await agent.reply('I’ve done today’s task');
+  const started = await agent.reply('yes');
+  assert.match(started, /Reply with your answer/);
+  assert.deepEqual((await memory()).progress, {});
+  const reopened = await open();
+  assert.match(await reopened.reply('End the mock'), /before an answer/);
+  assert.deepEqual((await memory()).progress, {});
+  await reopened.reply('I’m done with today’s task');
+  await reopened.reply('yes');
+  const answer = 'I completed a dry run and would evict only keys older than the last ten minutes.';
+  const feedback = await reopened.reply(answer);
+  assert.match(feedback, /Feedback.*Marked \*\*Hash indexes and bounded windows\*\* done/s);
+  const saved = await memory();
+  assert.equal(saved.progress['hash-indexes'].study, 1);
+  assert.equal(saved.progress['hash-indexes'].observations.length, 1);
+  assert.equal(saved.activeMock, null);
+  assert.match(await reopened.reply('I have done'), /Heaps and streaming top K/);
+});
+
+test('review mocks use the requested rolling period and attribute evidence to the answered topic', async t => {
+  const { agent, move, memory } = await fixture(t, ({ data }) => {
+    if (!data.answers) return null;
+    const evaluation = findings(data, 2);
+    evaluation.findings[1].turn = 2;
+    evaluation.findings[1].quote = data.answers[1].answer;
+    return evaluation;
+  });
+  move('2026-11-12T09:00:00Z');
+  await agent.reply('/done kubernetes-scheduling');
+  move('2026-11-24T09:00:00Z');
+  await agent.reply('/done database-isolation');
+  move('2026-12-03T09:00:00Z');
+  await agent.reply('/done hash-indexes');
+  move('2026-12-05T09:00:00Z');
+
+  const week = await agent.reply('Review previous week');
+  assert.match(week, /2026-11-29 through 2026-12-05.*Hash indexes.*Question 1 of 1/s);
+  await agent.reply('End the mock');
+  const month = await agent.reply('Review one month');
+  assert.match(month, /2026-11-06 through 2026-12-05.*Question 1 of 3/s);
+  await agent.reply('End the mock');
+  const twoWeeks = await agent.reply('Review last 2 weeks');
+  assert.match(twoWeeks, /2026-11-22 through 2026-12-05.*Hash indexes.*Question 1 of 2/s);
+  const followUp = await agent.reply('I would evict old timestamps from the event window.');
+  assert.match(followUp, /Transaction isolation.*Question 2 of 2/);
+  const feedback = await agent.reply('The database needs to serialize both writes against the reservation invariant.');
+  assert.match(feedback, /reasoning.*Transaction isolation.*Answer 2/);
+  const saved = await memory();
+  assert.equal(saved.progress['database-isolation'].observations.length, 1);
+  assert.equal(saved.progress['hash-indexes'].observations.length, 1);
+  assert.equal(saved.progress['kubernetes-scheduling'].observations.length, 0);
+  assert.deepEqual(saved.sessions.at(-1).reviewKeys, ['hash-indexes', 'database-isolation']);
 });
 
 test('today combines independent tracks, uses the selected budget and weights demonstrated gaps', async t => {
@@ -286,4 +372,24 @@ test('private channel adapters share coaching state and deduplicate an explicitl
   assert.equal(replies.length, 2);
   assert.equal(replies[1].channel, 'whatsapp');
   assert.match(replies[1].text, /freshness limit/);
+});
+
+test('a plain confirmation can activate a plan only from the chat that offered it', async t => {
+  const { agent, dir, memory } = await fixture(t);
+  const replies = [];
+  const route = channel => createChannelBoundary({
+    channel, ownerId: 'synthetic-owner', memoryDir: dir, agent, sendReply: value => { replies.push(value); }
+  });
+  const telegram = route('telegram');
+  const whatsapp = route('whatsapp');
+  const envelope = (channel, messageId, text) => ({
+    channel, messageId, text, senderId: 'synthetic-owner', conversationId: 'synthetic-owner', conversationType: 'private'
+  });
+  await telegram(envelope('telegram', '1', 'I want to prepare for senior coding and DSA in one month.'));
+  await whatsapp(envelope('whatsapp', '1', 'yes'));
+  assert.match(replies.at(-1).text, /nothing awaiting/i);
+  assert.deepEqual((await memory()).tracks, {});
+  await telegram(envelope('telegram', '2', 'yes'));
+  assert.match(replies.at(-1).text, /Plan started/);
+  assert.equal((await memory()).tracks.dsa.status, 'active');
 });

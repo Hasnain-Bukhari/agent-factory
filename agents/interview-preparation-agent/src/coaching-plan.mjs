@@ -52,14 +52,18 @@ export function planInput(input, defaultMinutes) {
 export async function makePlan(input, state, day, ask, id) {
   const spec = planInput(input, state.profile.minutes);
   const matches = matchingTopics(spec.goal);
+  const requestedDsa = /\b(?:dsa|data structures and algorithms)\b/i.test(spec.goal);
+  const codingUnits = requestedDsa
+    ? [...new Set([...matches, ...matchingTopics('dsa'), ...(/\bcoding\b/i.test(spec.goal) ? matchingTopics('coding') : [])])]
+    : matches;
   const lead = matches[0];
   const suggestedTrack = lead && TOPICS[lead].track;
   const roleTrack = /\b(?:backend|\.net backend)\b/i.test(spec.goal) ? 'backend' : suggestedTrack;
   const company = state.companies.find(item => item.id === spec.goal || item.name.toLowerCase() === spec.goal.toLowerCase());
   const broadBackend = roleTrack === 'backend' && /\bbackend\b/i.test(spec.goal) && matches.every(key => TOPICS[key].track === 'backend');
-  const focused = matches.length === 1 && !broadBackend && !Object.hasOwn(TRACKS, spec.goal);
+  const focused = (matches.length === 1 || requestedDsa) && !broadBackend && !Object.hasOwn(TRACKS, spec.goal);
   const custom = {};
-  let units = company?.topics || (broadBackend ? BACKEND_SEQUENCE : matches);
+  const units = company?.topics || (broadBackend ? BACKEND_SEQUENCE : codingUnits);
   const broadTrack = Object.hasOwn(TRACKS, spec.goal);
   const draft = { id, track: company ? TOPICS[units[0]]?.track || 'backend' : roleTrack || 'backend', ...spec,
     company: company?.id || null, start: day, units, custom, assumption: '' };
@@ -75,7 +79,7 @@ export async function makePlan(input, state, day, ask, id) {
         custom[key] = { ...unit, track: draft.track, questions: [unit.question] };
         return key;
       });
-      draft.units = lead ? [lead, ...keys] : keys;
+      draft.units = lead ? [...codingUnits, ...keys] : keys;
     } else if (lead) {
       draft.assumption = 'The planning model is unavailable. This preview uses the closest curated topic.';
     } else {
@@ -128,7 +132,7 @@ function variantFor(kind, exercise) {
   return exercise;
 }
 
-export function renderTask(key, topic, kind, minutes, date, state, note = '') {
+export function renderTask(key, topic, kind, minutes, date, state, note = '', conversational = false) {
   const reading = minutes >= 30 ? 10 : 4;
   const checks = minutes >= 30 ? 5 : 3;
   const coding = ['coding', 'dsa', 'backend', 'frontend'].includes(topic.track);
@@ -144,11 +148,11 @@ export function renderTask(key, topic, kind, minutes, date, state, note = '') {
     `**Completion check** ${topic.checkpoint}`,
     state.profile.level === 'staff' || state.profile.level === 'principal' || state.profile.level === 'architect'
       ? 'Add an adoption decision with owner, rollout, rollback criteria, and cost. Explain the trade-off to a second team.' : '',
-    `Record study with /done ${key}. For observed performance use /mock quick ${key}.`
+    conversational ? '' : `Record study with /done ${key}. For observed performance use /mock quick ${key}.`
   ].filter(Boolean).join('\n');
 }
 
-export function renderRoadmap(plan, state, day, start = 1) {
+export function renderRoadmap(plan, state, day, start = 1, conversational = false) {
   const weekly = [];
   const milestones = [];
   const maxWeek = Math.ceil(plan.duration / 7);
@@ -171,9 +175,10 @@ export function renderRoadmap(plan, state, day, start = 1) {
     `**${plan.goal}** · ${plan.duration} days · ${plan.minutes} min/day`,
     plan.assumption,
     start === 1 ? `Monthly milestones\n${milestones.join('\n')}\n\nWeekly objectives\n${weekly.join('\n')}` : '',
-    `Day ${start} · ${dateOffset(plan.start, start - 1)}\n${renderTask(first.key, topicFor(first.key, plan), first.kind, plan.minutes, day, state)}`,
+    `Day ${start} · ${dateOffset(plan.start, start - 1)}\n${renderTask(first.key, topicFor(first.key, plan), first.kind, plan.minutes, day, state, '', conversational)}`,
     menu.join('\n'),
-    `Use /plan day ${plan.company || plan.track} NUMBER for any full daily brief after accepting.`
+    conversational ? 'Ask “What should I prepare today?” to get the next task.' :
+      `Use /plan day ${plan.company || plan.track} NUMBER for any full daily brief after accepting.`
   ].filter(Boolean).join('\n\n');
 }
 

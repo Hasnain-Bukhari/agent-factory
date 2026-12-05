@@ -28,13 +28,25 @@ export function mockSession(id, key, topic, mode, now, level, company) {
 }
 
 export function opening(session) {
+  if (session.review) return [
+    `**Review mock** · ${session.review.from} through ${session.review.through}`,
+    `I’ll sample ${session.limit} of your recently studied or practiced topics, one at a time.`,
+    reviewQuestion(session),
+    'Reply with your answer. You can also say “Give me a hint” or “End the mock.”'
+  ].join('\n\n');
   return [
     `**${session.title}** · ${session.mode} · aim for ${MINUTES[session.mode]} min · up to ${session.limit} question(s)`,
     session.company ? `Simulation for ${session.company}, based on the owner’s intake. The actual questions may differ.` : '',
     session.scenario,
     session.question,
-    `Answer with /answer YOUR RESPONSE. Use /hint if needed or /finish for feedback on your current answers. Session ${session.id}.`
+    session.chatScope ? `Reply with your answer. You can also say “Give me a hint” or “End the mock.”${session.daily ? '' : ` Session ${session.id}.`}` :
+      `Answer with /answer YOUR RESPONSE. Use /hint if needed or /finish for feedback on your current answers. Session ${session.id}.`
   ].filter(Boolean).join('\n\n');
+}
+
+export function reviewQuestion(session) {
+  const card = session.review.cards[session.turns.length];
+  return `**${card.title}** · Question ${session.turns.length + 1} of ${session.limit}\n\n${card.exercise}\n\n${card.question}`;
 }
 
 export async function nextQuestion(ask, session, answer) {
@@ -59,9 +71,11 @@ export async function nextQuestion(ask, session, answer) {
 export async function assess(ask, session) {
   if (!session.turns.length) return null;
   const result = await ask('assess', {
-    topic: session.title, scenario: session.scenario, mode: session.mode, seniority: session.level,
+    topic: session.title, scenario: session.review ? 'Review across the labeled topics.' : session.scenario,
+    mode: session.mode, seniority: session.level,
     hintsUsed: session.hints, answers: session.turns.map(({ question, answer }, index) => ({
-      turn: index + 1, question, answer: answer.slice(0, 3500)
+      turn: index + 1, question, answer: answer.slice(0, 3500),
+      ...(session.review ? { topic: session.review.cards[index].title, exercise: session.review.cards[index].exercise } : {})
     }))
   });
   if (!result || new Set(result.findings.map(item => item.dimension)).size !== result.findings.length) return null;
@@ -98,14 +112,18 @@ export function learnFromSession(progress, session, day) {
 }
 
 export function report(session, progress, day) {
+  const completion = session.daily && session.turns.length >= session.limit
+    ? `\n\nMarked **${session.title}** done for ${session.daily.day}.` : '';
   if (!session.assessment) {
     return session.turns.length
-      ? `Session ${session.id} ended with ${session.turns.length} recorded answer(s). Feedback is unavailable or could not be validated. Retry with /feedback ${session.id}.`
+      ? `Session ${session.id} ended with ${session.turns.length} recorded answer(s). Feedback is unavailable or could not be validated. Retry with /feedback ${session.id}.${completion}`
       : `Session ${session.id} ended before an answer was recorded. No assessment was made.`;
   }
   const rows = session.assessment.map(item => {
     if (!item.score) return `- **${item.dimension}** · unobserved · ${item.feedback}`;
-    return `- **${item.dimension}** · ${item.score}/4 · Answer ${item.turn}, “${item.quote}” · ${item.feedback}\n  Next ${item.next}`;
+    const topic = session.review ? ` · ${session.review.cards[item.turn - 1].title}` : '';
+    return `- **${item.dimension}**${topic} · ${item.score}/4 · Answer ${item.turn}, “${item.quote}” · ${item.feedback}\n  Next ${item.next}`;
   });
-  return `**Feedback · ${session.title}**\n${session.turns.length}/${session.limit} answers · ${session.hints} hints · ${readiness(progress, day)}\n\n${rows.join('\n')}\n\nSession ${session.id}. Practice evidence applies to this topic only.`;
+  const coverage = session.review ? 'Evidence is recorded by question topic.' : readiness(progress, day);
+  return `**Feedback · ${session.title}**\n${session.turns.length}/${session.limit} answers · ${session.hints} hints · ${coverage}\n\n${rows.join('\n')}\n\nSession ${session.id}.${completion}`;
 }
