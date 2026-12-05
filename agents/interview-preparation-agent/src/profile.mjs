@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { readJson, updateJson, writeJson } from './storage.mjs';
+import { initializeJson, readJson, updateJson } from './storage.mjs';
 
 export const DEFAULT_AGENT_NAME = 'Interview Preparation Agent';
 
@@ -36,12 +36,10 @@ function normalizeProfile(value) {
 
 export async function initializeProfile(memoryDir) {
   const profileFile = path.join(memoryDir, 'profile.json');
-  const existing = await readJson(profileFile, null);
-  if (existing === null) await writeJson(profileFile, defaultProfile());
-  else {
+  await initializeJson(profileFile, defaultProfile(), existing => {
     const normalized = normalizeProfile(existing);
-    if (JSON.stringify(normalized) !== JSON.stringify(existing)) await writeJson(profileFile, normalized);
-  }
+    return JSON.stringify(normalized) === JSON.stringify(existing) ? existing : normalized;
+  });
   return profileFile;
 }
 

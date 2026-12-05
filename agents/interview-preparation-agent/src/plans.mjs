@@ -5,7 +5,7 @@ import {
   readJson,
   readJsonl,
   updateJson,
-  writeJson
+  initializeJson
 } from './storage.mjs';
 import { getCampaignView, readCampaignRegistry } from './campaigns.mjs';
 import { PREPARATION_MODULES, readCompetencyProfile } from './competencies.mjs';
@@ -296,9 +296,8 @@ export function planAuditFile(memoryDir) {
 
 export async function initializePlanRegistry(memoryDir) {
   const file = planRegistryFile(memoryDir);
-  const existing = await readJson(file, null);
-  if (existing === null) await writeJson(file, defaultPlanRegistry());
-  else validatePlanRegistry(existing);
+  const existing = await initializeJson(file, defaultPlanRegistry());
+  validatePlanRegistry(existing);
   return file;
 }
 

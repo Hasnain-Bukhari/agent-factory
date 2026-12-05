@@ -2,7 +2,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { getInterviewFeedback } from './interview-feedback.mjs';
 import { readPlanRegistry } from './plans.mjs';
-import { appendJsonl, createStableId, readJson, readJsonl, updateJson, writeJson } from './storage.mjs';
+import { appendJsonl, createStableId, readJson, readJsonl, updateJson, initializeJson } from './storage.mjs';
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const ID = Object.freeze({
@@ -97,8 +97,8 @@ export const adaptationRegistryFile = memoryDir => path.join(memoryDir, 'improve
 export const adaptationAuditFile = memoryDir => path.join(memoryDir, 'improvement', 'adaptation-audit.jsonl');
 
 export async function initializeAdaptationRegistry(memoryDir) {
-  const file = adaptationRegistryFile(memoryDir); const current = await readJson(file, null);
-  if (current === null) await writeJson(file, defaultAdaptationRegistry()); else validateAdaptationRegistry(current); return file;
+  const file = adaptationRegistryFile(memoryDir); const current = await initializeJson(file, defaultAdaptationRegistry());
+  validateAdaptationRegistry(current); return file;
 }
 
 export async function readAdaptationRegistry(file) { return validateAdaptationRegistry(await readJson(file)); }

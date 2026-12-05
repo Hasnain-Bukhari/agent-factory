@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { appendJsonl, createStableId, readJson, readJsonl, updateJson, writeJson } from './storage.mjs';
+import { appendJsonl, createStableId, readJson, readJsonl, updateJson, initializeJson } from './storage.mjs';
 import { readCampaignRegistry } from './campaigns.mjs';
 import { PREPARATION_MODULES, readCompetencyProfile } from './competencies.mjs';
 import { readRequirementRegistry } from './requirements.mjs';
@@ -133,8 +133,8 @@ export const defaultPracticeRegistry = () => ({ version: 1, exercises: [], sessi
 export const practiceRegistryFile = memoryDir => path.join(memoryDir, 'practice.json');
 export const practiceAuditFile = memoryDir => path.join(memoryDir, 'practice-audit.jsonl');
 export async function initializePracticeRegistry(memoryDir) {
-  const file = practiceRegistryFile(memoryDir); const current = await readJson(file, null);
-  if (current === null) await writeJson(file, defaultPracticeRegistry()); else validatePracticeRegistry(current); return file;
+  const file = practiceRegistryFile(memoryDir); const current = await initializeJson(file, defaultPracticeRegistry());
+  validatePracticeRegistry(current); return file;
 }
 export async function readPracticeRegistry(file) { return validatePracticeRegistry(await readJson(file)); }
 

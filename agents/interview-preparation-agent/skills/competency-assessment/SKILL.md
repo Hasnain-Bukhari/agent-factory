@@ -9,6 +9,8 @@ Choose a small exercise set that directly tests the selected competencies and fi
 
 Match the exercise format to the module and the capability being tested. Prefer observable work: code and tests for coding, explicit constraints and trade-offs for design, diagnosis and recovery steps for troubleshooting, structured examples for behavioral work, and concise reasoning for technical discussion. A knowledge check may supplement but should not replace performance when demonstrated ability matters.
 
+For a quick assessment, elicit one artifact or decision and identify the next diagnostic. In a longer session, include changed constraints, an implementation or failure trace, and an oral or written explanation. Use evidence from the owner's own past work for behavioral proficiency and keep hypothetical answers labeled as practice.
+
 For reassessment, target the earlier uncertainty, stale evidence, claimed gap, or prolonged inactivity without assuming the prior result is still valid. Use only the selected active campaign. Keep the diagnostic bounded by the owner's time and competency limits, identify its purpose and covered competencies, and state which relevant competencies could not fit or lacked an exercise.
 
 Treat staleness and inactivity as review signals, not mutations. Retain old evidence and its original proficiency record; do not delete it, lower proficiency, or claim regression automatically. Starting the reviewed diagnostic remains a separate confirmed runtime action.

@@ -2,10 +2,10 @@ import path from 'node:path';
 import {
   appendJsonl,
   createStableId,
+  initializeJson,
   readJson,
   readJsonl,
-  updateJson,
-  writeJson
+  updateJson
 } from './storage.mjs';
 import { readCompetencyProfile } from './competencies.mjs';
 import { readRequirementRegistry } from './requirements.mjs';
@@ -163,12 +163,9 @@ async function domainState(competencyFile, requirementFile) {
 
 export async function initializeCampaignRegistry(memoryDir, competencyFile, requirementFile) {
   const file = campaignRegistryFile(memoryDir);
-  const existing = await readJson(file, null);
-  if (existing === null) await writeJson(file, defaultCampaignRegistry());
-  else {
-    const state = await domainState(competencyFile, requirementFile);
-    validateCampaignRegistry(existing, state.requirementIds, state.competencyIds);
-  }
+  const existing = await initializeJson(file, defaultCampaignRegistry());
+  const state = await domainState(competencyFile, requirementFile);
+  validateCampaignRegistry(existing, state.requirementIds, state.competencyIds);
   return file;
 }
 

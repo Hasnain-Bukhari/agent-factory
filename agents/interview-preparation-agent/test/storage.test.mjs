@@ -7,6 +7,7 @@ import { previewStorageRecovery, restoreStorageRecovery } from '../src/storage-r
 import {
   appendJsonl,
   createStableId,
+  initializeJson,
   initializeMemory,
   readJson,
   readJsonl,
@@ -114,6 +115,26 @@ test('serializes concurrent JSON updates without losing writes', async () => {
       updateJson(file, { count: 0 }, current => ({ count: current.count + 1 }))
     )));
     assert.deepEqual(await readJson(file), { count: 20 });
+  });
+});
+
+test('initialization racing a first write preserves the winning record', async () => {
+  await withTemporaryMemory(async memoryDir => {
+    const file = path.join(memoryDir, 'candidate.json');
+    let claimLock;
+    const locked = new Promise(resolve => { claimLock = resolve; });
+    let finishWrite;
+    const ready = new Promise(resolve => { finishWrite = resolve; });
+    const write = updateJson(file, {}, async () => {
+      claimLock();
+      await ready;
+      return { name: 'Synthetic candidate' };
+    });
+    await locked;
+    const initialize = initializeJson(file, { name: 'Default candidate' });
+    finishWrite();
+    assert.deepEqual(await initialize, await write);
+    assert.deepEqual(await readJson(file), { name: 'Synthetic candidate' });
   });
 });
 

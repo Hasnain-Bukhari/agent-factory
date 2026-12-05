@@ -5,7 +5,7 @@ import {
   readJson,
   readJsonl,
   updateJson,
-  writeJson
+  initializeJson
 } from './storage.mjs';
 
 export const PREPARATION_MODULES = Object.freeze([
@@ -338,9 +338,8 @@ export function competencyAuditFile(memoryDir) {
 
 export async function initializeCompetencyProfile(memoryDir) {
   const file = competencyProfileFile(memoryDir);
-  const existing = await readJson(file, null);
-  if (existing === null) await writeJson(file, defaultCompetencyProfile());
-  else validateCompetencyProfile(existing);
+  const existing = await initializeJson(file, defaultCompetencyProfile());
+  validateCompetencyProfile(existing);
   return file;
 }
 

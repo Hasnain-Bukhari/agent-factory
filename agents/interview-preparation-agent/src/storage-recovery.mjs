@@ -2,7 +2,7 @@ import path from 'node:path';
 import { inspectJsonBackup } from './storage.mjs';
 
 const FILES = new Set([
-  'profile.json', 'competency-profile.json', 'competency-audit.jsonl',
+  'profile.json', 'coaching.json', 'competency-profile.json', 'competency-audit.jsonl',
   'requirements.json', 'requirement-audit.jsonl', 'campaigns.json', 'campaign-audit.jsonl',
   'plans.json', 'plan-audit.jsonl', 'practice.json', 'practice-audit.jsonl',
   'mocks.json', 'mock-audit.jsonl', 'assessments.json', 'assessment-audit.jsonl',
@@ -13,9 +13,10 @@ const FILES = new Set([
   'improvement/adaptations.json', 'improvement/adaptation-audit.jsonl'
 ]);
 const CAMPAIGN_NOTE = /^campaigns\/campaign_[0-9a-f-]{36}\/notes\/[a-z0-9][a-z0-9._-]{0,100}\.md$/;
+const MOCK_TRANSCRIPT = /^coaching-sessions\/coaching-mock_[0-9a-f-]{36}\.json$/;
 
 function target(memoryDir, name) {
-  if (!FILES.has(name) && !CAMPAIGN_NOTE.test(name)) throw new Error('Unknown recovery file.');
+  if (!FILES.has(name) && !CAMPAIGN_NOTE.test(name) && !MOCK_TRANSCRIPT.test(name)) throw new Error('Unknown recovery file.');
   return path.join(memoryDir, name);
 }
 

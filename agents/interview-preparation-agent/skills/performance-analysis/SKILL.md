@@ -13,6 +13,8 @@ Distinguish an isolated error from a recurring mistake. Label a mistake recurrin
 
 State strengths, actionable feedback, limitations, and unresolved uncertainty proportionally to the cited evidence. Do not rewrite the raw response, invent missing behavior, predict hiring outcomes, or present company-specific assumptions as fact.
 
+For conversational feedback, cite the exact answer number and an excerpt. Flag unobserved dimensions and state a specific next attempt for each gap. A quick diagnostic can locate a gap, and a complete independent mock can demonstrate interview-level performance for its topic. Treat repeated weak signals across distinct sessions as priorities for another attempt. Keep evidence local to the topic and stage it actually covers.
+
 Assessment output is a reviewable proposal. The runtime verifies citations, calculates weighted results, and persists only the exact confirmed proposal. Saving an assessment does not itself create competency evidence or change proficiency.
 
 After an assessment is approved, create competency evidence only through a separate reviewable projection. Select an approved finding and one of its linked competencies, preserve the finding statement and uncertainty exactly, choose an explicit confidence, and use a bounded expiry. Low-confidence evidence may be retained for traceability but cannot validate proficiency improvement. Evidence projection and any later proficiency update are separate confirmed decisions; never infer either from assessment completion.

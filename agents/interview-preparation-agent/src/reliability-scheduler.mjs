@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { createStableId, readJson, updateJson, writeJson } from './storage.mjs';
+import { createStableId, readJson, updateJson, initializeJson } from './storage.mjs';
 import { reviewCampaignReliability } from './reliability.mjs';
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
@@ -53,9 +53,8 @@ export function validateReliabilityScheduler(value) {
 
 export async function initializeReliabilityScheduler(memoryDir) {
   const file = reliabilitySchedulerFile(memoryDir);
-  const existing = await readJson(file, null);
-  if (existing === null) await writeJson(file, defaultReliabilityScheduler());
-  else validateReliabilityScheduler(existing);
+  const existing = await initializeJson(file, defaultReliabilityScheduler());
+  validateReliabilityScheduler(existing);
   return file;
 }
 

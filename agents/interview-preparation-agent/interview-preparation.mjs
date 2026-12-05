@@ -3,23 +3,7 @@ import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createInterviewPreparationAgent } from './src/agent.mjs';
-import { initializeAssessmentRegistry } from './src/assessments.mjs';
-import { initializeAssessmentEvidenceRegistry } from './src/assessment-evidence.mjs';
-import { initializeInterviewFeedbackRegistry } from './src/interview-feedback.mjs';
-import { initializeAdaptationRegistry } from './src/adaptations.mjs';
-import { initializeFeedbackInferenceRegistry } from './src/feedback-inferences.mjs';
-import { initializeReliabilityScheduler } from './src/reliability-scheduler.mjs';
-import { initializeCampaignRegistry } from './src/campaigns.mjs';
-import { initializeCompetencyProfile } from './src/competencies.mjs';
-import { createCodexProvider, requireCodexLogin } from './src/model.mjs';
-import { initializeMockRegistry } from './src/mocks.mjs';
-import { initializeProfile } from './src/profile.mjs';
-import { initializePlanRegistry } from './src/plans.mjs';
-import { initializePracticeRegistry } from './src/practice.mjs';
-import { initializeRequirementRegistry } from './src/requirements.mjs';
-import { initializeResourceInspectionRegistry, initializeResourceRegistry } from './src/resources.mjs';
-import { initializeScheduleRegistry, initializeTaskProgressRegistry } from './src/schedules.mjs';
-import { initializeMemory } from './src/storage.mjs';
+import { createCodexProvider } from './src/model.mjs';
 import { previewStorageRecovery, restoreStorageRecovery } from './src/storage-recovery.mjs';
 import { previewTransportRecovery, restoreTransportRecovery, transportStateFile } from './src/transport.mjs';
 
@@ -198,31 +182,9 @@ async function main() {
       'reliability-schedule:run [--max NUMBER]',
       'reliability-schedule:recover --id ID',
       'reliability-schedule:retry --id ID',
-      'chat --message TEXT',
+      'chat --message TEXT (try /coach for conversational preparation)',
       'help'
     ] });
-  }
-
-  if (command === 'init') {
-    const initialized = await initializeMemory(memoryDir);
-    await initializeProfile(initialized.memoryDir);
-    const competencyFile = await initializeCompetencyProfile(initialized.memoryDir);
-    const requirementFile = await initializeRequirementRegistry(initialized.memoryDir, competencyFile);
-    await initializeCampaignRegistry(initialized.memoryDir, competencyFile, requirementFile);
-    await initializePlanRegistry(initialized.memoryDir);
-    await initializePracticeRegistry(initialized.memoryDir);
-    await initializeMockRegistry(initialized.memoryDir);
-    await initializeAssessmentRegistry(initialized.memoryDir);
-    await initializeAssessmentEvidenceRegistry(initialized.memoryDir);
-    await initializeInterviewFeedbackRegistry(initialized.memoryDir);
-    await initializeAdaptationRegistry(initialized.memoryDir);
-    await initializeFeedbackInferenceRegistry(initialized.memoryDir);
-    await initializeReliabilityScheduler(initialized.memoryDir);
-    await initializeTaskProgressRegistry(initialized.memoryDir);
-    await initializeScheduleRegistry(initialized.memoryDir);
-    await initializeResourceRegistry(initialized.memoryDir);
-    await initializeResourceInspectionRegistry(initialized.memoryDir);
-    return output({ ready: true, memory_dir: initialized.memoryDir });
   }
 
   if (command === 'transport:recovery:preview') return output(await previewTransportRecovery(transportStateFile(memoryDir)));
@@ -231,11 +193,12 @@ async function main() {
   if (command === 'storage:recovery:restore') return output(await restoreStorageRecovery(memoryDir, await inputJson(), { confirmed: process.argv.includes('--confirm') }));
 
   const needsProvider = command === 'chat';
-  if (needsProvider) requireCodexLogin();
   const provider = needsProvider
     ? createCodexProvider({ agentDir })
     : { async answerGeneralQuestion() { throw new Error('Model provider is not enabled for this command.'); } };
-  const agent = await createInterviewPreparationAgent({ agentDir, memoryDir, provider });
+  const agent = await createInterviewPreparationAgent({ agentDir, memoryDir, provider, chatOnly: needsProvider });
+
+  if (command === 'init') return output({ ready: true, memory_dir: memoryDir });
 
   if (command === 'profile') return output(await agent.getProfile());
   if (command === 'name:set') return output(await agent.setAgentName(argument('--name')));

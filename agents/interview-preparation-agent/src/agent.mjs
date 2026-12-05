@@ -162,6 +162,8 @@ import {
 } from './reliability-scheduler.mjs';
 import { initializeMemory } from './storage.mjs';
 import { retrieveSelectiveContext } from './selective-retrieval.mjs';
+import { createCoaching } from './coaching.mjs';
+import { dateOffset } from './coaching-plan.mjs';
 
 function validateMessage(value) {
   if (typeof value !== 'string') throw new TypeError('Message must be text.');
@@ -191,7 +193,7 @@ export function identityRequest(message) {
   return match ? { kind: 'set', name: match[1].trim() } : null;
 }
 
-export async function createInterviewPreparationAgent({ agentDir, memoryDir, provider } = {}) {
+export async function createInterviewPreparationAgent({ agentDir, memoryDir, provider, coachingOptions, chatOnly = false } = {}) {
   if (!agentDir || !memoryDir) throw new Error('agentDir and memoryDir are required.');
   if (!provider || typeof provider.answerGeneralQuestion !== 'function') {
     throw new Error('A model provider with answerGeneralQuestion is required.');
@@ -199,10 +201,87 @@ export async function createInterviewPreparationAgent({ agentDir, memoryDir, pro
 
   const directories = await initializeMemory(memoryDir);
   const profileFile = await initializeProfile(directories.memoryDir);
-  const competencyFile = await initializeCompetencyProfile(directories.memoryDir);
-  const requirementFile = await initializeRequirementRegistry(directories.memoryDir, competencyFile);
-  const campaignFile = await initializeCampaignRegistry(directories.memoryDir, competencyFile, requirementFile);
-  const planFile = await initializePlanRegistry(directories.memoryDir);
+  const root = directories.memoryDir;
+  let core;
+  let schedule;
+  const coreFiles = () => core ??= (async () => {
+    const competencyFile = await initializeCompetencyProfile(root);
+    const requirementFile = await initializeRequirementRegistry(root, competencyFile);
+    const campaignFile = await initializeCampaignRegistry(root, competencyFile, requirementFile);
+    return { competencyFile, requirementFile, campaignFile };
+  })();
+  const scheduleFiles = () => schedule ??= Promise.all([
+    initializePlanRegistry(root), initializeTaskProgressRegistry(root), initializeScheduleRegistry(root)
+  ]);
+  const policy = await readFile(path.join(agentDir, 'AGENT.md'), 'utf8');
+  const coach = createCoaching({
+    agentDir, memoryDir: root, provider, policy,
+    async legacySchedule(day) {
+      const [{ campaignFile, competencyFile, requirementFile }, [planFile, progressFile, scheduleFile]] =
+        await Promise.all([coreFiles(), scheduleFiles()]);
+      return getCombinedSchedule(planFile, progressFile, scheduleFile, campaignFile, competencyFile, requirementFile, {
+        to: `${dateOffset(day, 3)}T00:00:00.000Z`
+      });
+    },
+    ...coachingOptions
+  });
+
+  async function reply(value) {
+    const message = validateMessage(value);
+    if (/^campaign:/i.test(message)) {
+      const match = /^campaign:(\S+)\s+([\s\S]+)$/i.exec(message);
+      if (!match) return 'Provide a campaign ID and a question, for example: campaign:CAMPAIGN_ID How should I prepare?';
+      if (asksForUnsupportedAction(match[2].trim())) return ACTION_REPLY;
+      if (typeof provider.answerCampaignQuestion !== 'function') throw new Error('Campaign question provider is unavailable.');
+      const context = await retrieveSelectiveContext(await coreFiles(), {
+        campaign_id: match[1], limits: { files: 3, records: 20, excerpt_chars: 300, age_days: 180 }
+      });
+      const now = Date.parse(context.as_of);
+      const isCurrent = expiry => expiry !== null && Date.parse(expiry) > now;
+      const freshRequirements = context.requirements.filter(item => Date.parse(item.observed_at) <= now && isCurrent(item.expires_at));
+      const linked = new Set(freshRequirements.flatMap(item => item.competency_ids));
+      const freshCompetencies = context.competencies.filter(item => linked.has(item.id) && (item.proficiency === 'unassessed' || (item.assessed_at !== null && Date.parse(item.assessed_at) <= now && isCurrent(item.expires_at))));
+      const omitted = freshRequirements.length !== context.requirements.length || freshCompetencies.length !== context.competencies.length;
+      const bounded = { ...context, requirements: freshRequirements, competencies: freshCompetencies };
+      if (!freshRequirements.length) return 'There are no current, dated requirements in the selected campaign context. Please review or update them before requesting personalized guidance.';
+      const profile = await readProfile(profileFile);
+      const question = validateMessage(match[2]);
+      const skill = await loadRelevantSkill(agentDir, question);
+      const response = await provider.answerCampaignQuestion({ policy, profile, message: question, context: bounded, skill });
+      if (typeof response !== 'string' || !response.trim()) throw new Error('Model provider returned an empty response.');
+      return `Based on limited campaign context${omitted ? ' (stale or undated records omitted)' : ''}; session history and feedback were not consulted.\n\n${response.trim()}`;
+    }
+    const identity = identityRequest(message);
+    if (identity?.kind === 'get') {
+      const profile = await readProfile(profileFile);
+      return `I’m ${profile.agent_name}, your interview-preparation companion.`;
+    }
+    if (identity?.kind === 'set') {
+      const profile = await setAgentName(profileFile, identity.name);
+      return `My name is now ${profile.agent_name}.`;
+    }
+    if (identity?.kind === 'reset') {
+      await resetAgentName(profileFile);
+      return `My name is now ${DEFAULT_AGENT_NAME}.`;
+    }
+
+    if (asksForUnsupportedAction(message)) return ACTION_REPLY;
+
+    const coached = await coach(message);
+    if (coached !== null) return coached;
+
+    const profile = await readProfile(profileFile);
+    const skill = await loadRelevantSkill(agentDir, message);
+    const response = await provider.answerGeneralQuestion({ policy, profile, message, skill });
+    if (typeof response !== 'string' || !response.trim()) {
+      throw new Error('Model provider returned an empty response.');
+    }
+    return response.trim();
+  }
+
+  if (chatOnly) return { reply };
+  const [{ competencyFile, requirementFile, campaignFile }, [planFile, progressFile, scheduleFile]] =
+    await Promise.all([coreFiles(), scheduleFiles()]);
   const practiceFile = await initializePracticeRegistry(directories.memoryDir);
   const mockFile = await initializeMockRegistry(directories.memoryDir);
   const assessmentFile = await initializeAssessmentRegistry(directories.memoryDir);
@@ -210,12 +289,9 @@ export async function createInterviewPreparationAgent({ agentDir, memoryDir, pro
   const interviewFeedbackFile = await initializeInterviewFeedbackRegistry(directories.memoryDir);
   const adaptationFile = await initializeAdaptationRegistry(directories.memoryDir);
   const feedbackInferenceFile = await initializeFeedbackInferenceRegistry(directories.memoryDir);
-  const progressFile = await initializeTaskProgressRegistry(directories.memoryDir);
-  const scheduleFile = await initializeScheduleRegistry(directories.memoryDir);
   const resourceFile = await initializeResourceRegistry(directories.memoryDir);
   const resourceInspectionFile = await initializeResourceInspectionRegistry(directories.memoryDir);
   const reliabilitySchedulerFile = await initializeReliabilityScheduler(directories.memoryDir);
-  const policy = await readFile(path.join(agentDir, 'AGENT.md'), 'utf8');
 
   return {
     getProfile() {
@@ -684,54 +760,6 @@ export async function createInterviewPreparationAgent({ agentDir, memoryDir, pro
       return recoverInterruptedReliabilityOccurrence(reliabilitySchedulerFile, occurrenceId, options);
     },
 
-    async reply(value) {
-      const message = validateMessage(value);
-      if (/^campaign:/i.test(message)) {
-        const match = /^campaign:(\S+)\s+([\s\S]+)$/i.exec(message);
-        if (!match) return 'Provide a campaign ID and a question, for example: campaign:CAMPAIGN_ID How should I prepare?';
-        if (asksForUnsupportedAction(match[2].trim())) return ACTION_REPLY;
-        if (typeof provider.answerCampaignQuestion !== 'function') throw new Error('Campaign question provider is unavailable.');
-        const context = await retrieveSelectiveContext({ campaignFile, competencyFile, requirementFile, practiceFile, mockFile, feedbackFile: interviewFeedbackFile, resourceFile }, {
-          campaign_id: match[1], limits: { files: 3, records: 20, excerpt_chars: 300, age_days: 180 }
-        });
-        const now = Date.parse(context.as_of);
-        const isCurrent = expiry => expiry !== null && Date.parse(expiry) > now;
-        const freshRequirements = context.requirements.filter(item => Date.parse(item.observed_at) <= now && isCurrent(item.expires_at));
-        const linked = new Set(freshRequirements.flatMap(item => item.competency_ids));
-        const freshCompetencies = context.competencies.filter(item => linked.has(item.id) && (item.proficiency === 'unassessed' || (item.assessed_at !== null && Date.parse(item.assessed_at) <= now && isCurrent(item.expires_at))));
-        const omitted = freshRequirements.length !== context.requirements.length || freshCompetencies.length !== context.competencies.length;
-        const bounded = { ...context, requirements: freshRequirements, competencies: freshCompetencies };
-        if (!freshRequirements.length) return 'There are no current, dated requirements in the selected campaign context. Please review or update them before requesting personalized guidance.';
-        const profile = await readProfile(profileFile);
-        const question = validateMessage(match[2]);
-        const skill = await loadRelevantSkill(agentDir, question);
-        const response = await provider.answerCampaignQuestion({ policy, profile, message: question, context: bounded, skill });
-        if (typeof response !== 'string' || !response.trim()) throw new Error('Model provider returned an empty response.');
-        return `Based on limited campaign context${omitted ? ' (stale or undated records omitted)' : ''}; session history and feedback were not consulted.\n\n${response.trim()}`;
-      }
-      const identity = identityRequest(message);
-      if (identity?.kind === 'get') {
-        const profile = await readProfile(profileFile);
-        return `I’m ${profile.agent_name}, your interview-preparation companion.`;
-      }
-      if (identity?.kind === 'set') {
-        const profile = await setAgentName(profileFile, identity.name);
-        return `My name is now ${profile.agent_name}.`;
-      }
-      if (identity?.kind === 'reset') {
-        await resetAgentName(profileFile);
-        return `My name is now ${DEFAULT_AGENT_NAME}.`;
-      }
-
-      if (asksForUnsupportedAction(message)) return ACTION_REPLY;
-
-      const profile = await readProfile(profileFile);
-      const skill = await loadRelevantSkill(agentDir, message);
-      const response = await provider.answerGeneralQuestion({ policy, profile, message, skill });
-      if (typeof response !== 'string' || !response.trim()) {
-        throw new Error('Model provider returned an empty response.');
-      }
-      return response.trim();
-    }
+    reply
   };
 }

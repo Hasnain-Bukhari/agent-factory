@@ -2,7 +2,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { getAssessment } from './assessments.mjs';
 import { addCompetencyEvidenceBatch, readCompetencyProfile } from './competencies.mjs';
-import { appendJsonl, createStableId, readJson, readJsonl, updateJson, writeJson } from './storage.mjs';
+import { appendJsonl, createStableId, readJson, readJsonl, updateJson, initializeJson } from './storage.mjs';
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const ID = Object.freeze({
@@ -55,7 +55,8 @@ export function validateAssessmentEvidenceRegistry(value) { object(value, 'Asses
 export const defaultAssessmentEvidenceRegistry = () => ({ version: 1, records: [], updated_at: new Date().toISOString() });
 export const assessmentEvidenceRegistryFile = memoryDir => path.join(memoryDir, 'assessment-evidence.json');
 export const assessmentEvidenceAuditFile = memoryDir => path.join(memoryDir, 'assessment-evidence-audit.jsonl');
-export async function initializeAssessmentEvidenceRegistry(memoryDir) { const file = assessmentEvidenceRegistryFile(memoryDir); const current = await readJson(file, null); if (current === null) await writeJson(file, defaultAssessmentEvidenceRegistry()); else validateAssessmentEvidenceRegistry(current); return file; }
+export async function initializeAssessmentEvidenceRegistry(memoryDir) { const file = assessmentEvidenceRegistryFile(memoryDir); const current = await initializeJson(file, defaultAssessmentEvidenceRegistry());
+  validateAssessmentEvidenceRegistry(current); return file; }
 export async function readAssessmentEvidenceRegistry(file) { return validateAssessmentEvidenceRegistry(await readJson(file)); }
 
 function verifyProposal(proposal, assessmentRecord, profile) {

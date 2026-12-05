@@ -106,6 +106,10 @@ function pinnedRequest({ url, address, family, maxBytes = MAX_BYTES, timeoutMs =
   return new Promise((resolve, reject) => {
     const request = https.request(url, {
       method: 'GET',
+      agent: false,
+      family,
+      autoSelectFamily: false,
+      signal: AbortSignal.timeout(timeoutMs),
       headers: {
         accept: 'text/html,text/plain;q=0.9',
         'accept-encoding': 'identity',
@@ -116,6 +120,8 @@ function pinnedRequest({ url, address, family, maxBytes = MAX_BYTES, timeoutMs =
         callback(null, address, family);
       }
     }, response => {
+      response.on('error', reject);
+      response.on('aborted', () => reject(new Error('Resource response was interrupted.')));
       const headers = Object.fromEntries(Object.entries(response.headers).map(([key, value]) => [
         key.toLowerCase(), Array.isArray(value) ? value.join(', ') : value || ''
       ]));
@@ -149,11 +155,13 @@ function pinnedRequest({ url, address, family, maxBytes = MAX_BYTES, timeoutMs =
 }
 
 function decodeEntities(value) {
+  const character = code => Number.isInteger(code) && code >= 0 && code <= 0x10ffff
+    ? String.fromCodePoint(code) : ' ';
   return value
     .replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'")
-    .replace(/&#(\d+);/g, (_match, code) => String.fromCodePoint(Number(code)))
-    .replace(/&#x([0-9a-f]+);/gi, (_match, code) => String.fromCodePoint(parseInt(code, 16)));
+    .replace(/&#(\d+);/g, (_match, code) => character(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (_match, code) => character(parseInt(code, 16)));
 }
 
 function cleanMarkup(value, maximum) {
@@ -167,24 +175,33 @@ function inspectBody(body, contentType, finalUrl) {
   if (contentType === 'text/plain') {
     const firstLine = source.split(/\r?\n/).map(line => line.trim()).find(Boolean);
     const title = firstLine ? text(firstLine.slice(0, 300), 'Resource title', 300) : finalUrl.hostname;
-    return { title, sections: [{ label: title, locator: finalUrl.href }] };
+    return { title, sections: [{ label: title, locator: finalUrl.href }], previews: [source.trim().slice(0, 1000)] };
   }
-  const withoutScripts = source.replace(/<(script|style|template)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ');
+  const withoutScripts = source.replace(/<(script|style|template|nav|footer)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ');
   const titleMatch = withoutScripts.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
   const title = cleanMarkup(titleMatch?.[1] || '', 300) || finalUrl.hostname;
   const sections = [];
+  const main = withoutScripts.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i)?.[1] || withoutScripts;
   const headingPattern = /<h([1-6])\b([^>]*)>([\s\S]*?)<\/h\1>/gi;
+  const offsets = [];
   let match;
-  while ((match = headingPattern.exec(withoutScripts)) && sections.length < 20) {
+  while ((match = headingPattern.exec(main)) && sections.length < 80) {
     const label = cleanMarkup(match[3], 300);
     if (!label) continue;
-    const idMatch = match[2].match(/\bid=["']([^"']+)["']/i);
+    const idMatch = match[2].match(/\s+id\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i);
     const locator = new URL(finalUrl.href);
-    if (idMatch) locator.hash = encodeURIComponent(idMatch[1]);
+    if (idMatch) locator.hash = encodeURIComponent(idMatch[1] || idMatch[2] || idMatch[3]);
     sections.push({ label, locator: locator.href });
+    offsets.push([match.index, headingPattern.lastIndex]);
   }
-  if (!sections.length) sections.push({ label: title, locator: finalUrl.href });
-  return { title, sections };
+  if (!sections.length) {
+    return { title, sections: [{ label: title, locator: finalUrl.href }], previews: [''] };
+  }
+  return {
+    title, sections,
+    previews: offsets.map(([, start], index) =>
+      cleanMarkup(main.slice(start, Math.min(offsets[index + 1]?.[0] ?? main.length, start + 12_000)), 1000) || '')
+  };
 }
 
 function validateHeaders(result) {
@@ -199,6 +216,7 @@ export async function inspectResourceCandidate(urlValue, {
   at,
   resolver = defaultResolver,
   transport = pinnedRequest,
+  onPreview,
   maxBytes = MAX_BYTES,
   timeoutMs = TIMEOUT_MS,
   maxRedirects = MAX_REDIRECTS
@@ -212,7 +230,18 @@ export async function inspectResourceCandidate(urlValue, {
   const redirectChain = [];
   let response;
   for (let redirects = 0; ; redirects += 1) {
-    const resolved = await resolveAddress(current, resolver);
+    const deadline = AbortSignal.timeout(timeoutMs);
+    let listener;
+    const timedOut = new Promise((_, reject) => {
+      listener = () => reject(new Error('Resource inspection timed out.'));
+      deadline.addEventListener('abort', listener, { once: true });
+    });
+    let resolved;
+    try {
+      resolved = await Promise.race([resolveAddress(current, resolver), timedOut]);
+    } finally {
+      deadline.removeEventListener('abort', listener);
+    }
     response = await transport({ url: current, ...resolved, maxBytes, timeoutMs });
     validateHeaders(response);
     if (![301, 302, 303, 307, 308].includes(response.status)) break;
@@ -228,6 +257,7 @@ export async function inspectResourceCandidate(urlValue, {
   const rawContentType = String(response.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
   if (!ALLOWED_CONTENT_TYPES.has(rawContentType)) throw new Error(`Resource content type is not inspectable: ${rawContentType || 'missing'}.`);
   const inspected = inspectBody(response.body, rawContentType, current);
+  onPreview?.(inspected.sections.map((section, index) => ({ ...section, excerpt: inspected.previews[index] })));
   return {
     schema_version: 1,
     id: createStableId('inspection'),
@@ -240,7 +270,7 @@ export async function inspectResourceCandidate(urlValue, {
     content_sha256: createHash('sha256').update(response.body).digest('hex'),
     title: inspected.title,
     publisher_host: current.hostname.toLowerCase(),
-    inspected_sections: inspected.sections,
+    inspected_sections: inspected.sections.slice(0, 20),
     redirect_chain: redirectChain
   };
 }

@@ -6,7 +6,7 @@ import {
   readJson,
   readJsonl,
   updateJson,
-  writeJson
+  initializeJson
 } from './storage.mjs';
 import { readCampaignRegistry } from './campaigns.mjs';
 import { PREPARATION_MODULES, readCompetencyProfile } from './competencies.mjs';
@@ -236,17 +236,15 @@ function defaultInspectionRegistry() {
 
 export async function initializeResourceRegistry(memoryDir) {
   const file = resourceRegistryFile(memoryDir);
-  const existing = await readJson(file, null);
-  if (existing === null) await writeJson(file, defaultResourceRegistry());
-  else validateResourceRegistry(existing);
+  const existing = await initializeJson(file, defaultResourceRegistry());
+  validateResourceRegistry(existing);
   return file;
 }
 
 export async function initializeResourceInspectionRegistry(memoryDir) {
   const file = resourceInspectionRegistryFile(memoryDir);
-  const existing = await readJson(file, null);
-  if (existing === null) await writeJson(file, defaultInspectionRegistry());
-  else validateInspectionRegistry(existing);
+  const existing = await initializeJson(file, defaultInspectionRegistry());
+  validateInspectionRegistry(existing);
   return file;
 }
 

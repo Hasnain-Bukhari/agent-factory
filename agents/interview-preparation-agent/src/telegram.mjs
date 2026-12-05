@@ -118,6 +118,7 @@ export async function runTelegram({
   const agent = await createInterviewPreparationAgent({
     agentDir,
     memoryDir,
+    chatOnly: true,
     provider: createCodexProvider({ agentDir })
   });
   let stopping = false;

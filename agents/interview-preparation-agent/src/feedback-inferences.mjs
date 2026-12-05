@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { getInterviewFeedback } from './interview-feedback.mjs';
-import { appendJsonl, createStableId, readJson, readJsonl, updateJson, writeJson } from './storage.mjs';
+import { appendJsonl, createStableId, readJson, readJsonl, updateJson, initializeJson } from './storage.mjs';
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const ID = Object.freeze({
@@ -139,9 +139,8 @@ export const feedbackInferenceAuditFile = memoryDir => path.join(memoryDir, 'int
 
 export async function initializeFeedbackInferenceRegistry(memoryDir) {
   const file = feedbackInferenceRegistryFile(memoryDir);
-  const current = await readJson(file, null);
-  if (current === null) await writeJson(file, defaultFeedbackInferenceRegistry());
-  else validateFeedbackInferenceRegistry(current);
+  const current = await initializeJson(file, defaultFeedbackInferenceRegistry());
+  validateFeedbackInferenceRegistry(current);
   return file;
 }
 

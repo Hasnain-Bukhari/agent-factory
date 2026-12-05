@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { appendJsonl, createStableId, readJson, readJsonl, updateJson, writeJson } from './storage.mjs';
+import { appendJsonl, createStableId, readJson, readJsonl, updateJson, initializeJson } from './storage.mjs';
 import { readCampaignRegistry } from './campaigns.mjs';
 import { readCompetencyProfile } from './competencies.mjs';
 import { readPlanRegistry } from './plans.mjs';
@@ -182,17 +182,15 @@ export const scheduleAuditFile = memoryDir => path.join(memoryDir, 'schedule-aud
 
 export async function initializeTaskProgressRegistry(memoryDir) {
   const file = taskProgressFile(memoryDir);
-  const existing = await readJson(file, null);
-  if (existing === null) await writeJson(file, defaultTaskProgressRegistry());
-  else validateTaskProgressRegistry(existing);
+  const existing = await initializeJson(file, defaultTaskProgressRegistry());
+  validateTaskProgressRegistry(existing);
   return file;
 }
 
 export async function initializeScheduleRegistry(memoryDir) {
   const file = scheduleRegistryFile(memoryDir);
-  const existing = await readJson(file, null);
-  if (existing === null) await writeJson(file, defaultScheduleRegistry());
-  else validateScheduleRegistry(existing);
+  const existing = await initializeJson(file, defaultScheduleRegistry());
+  validateScheduleRegistry(existing);
   return file;
 }
 

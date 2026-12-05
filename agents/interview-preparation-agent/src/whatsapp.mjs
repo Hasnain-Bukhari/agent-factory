@@ -156,6 +156,7 @@ export async function runWhatsApp({
   const agent = await createInterviewPreparationAgent({
     agentDir,
     memoryDir,
+    chatOnly: true,
     provider: createCodexProvider({ agentDir })
   });
   let stopping = false;

@@ -2,10 +2,10 @@ import path from 'node:path';
 import {
   appendJsonl,
   createStableId,
+  initializeJson,
   readJson,
   readJsonl,
-  updateJson,
-  writeJson
+  updateJson
 } from './storage.mjs';
 import { readCompetencyProfile } from './competencies.mjs';
 import {
@@ -307,12 +307,10 @@ async function knownCompetencies(competencyFile) {
 
 export async function initializeRequirementRegistry(memoryDir, competencyFile) {
   const file = requirementRegistryFile(memoryDir);
-  const existing = await readJson(file, null);
-  if (existing === null) await writeJson(file, defaultRequirementRegistry());
-  else {
-    const migrated = migrateRequirementRegistry(existing, await knownCompetencies(competencyFile));
-    if (existing.version === 1) await writeJson(file, migrated);
-  }
+  const competencyIds = await knownCompetencies(competencyFile);
+  const existing = await initializeJson(file, defaultRequirementRegistry(), value =>
+    value.version === 1 ? migrateRequirementRegistry(value, competencyIds) : value);
+  validateRequirementRegistry(existing, competencyIds);
   return file;
 }
 

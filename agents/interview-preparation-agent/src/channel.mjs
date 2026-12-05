@@ -74,8 +74,8 @@ export function createChannelBoundary({
       envelope.text = request[2].trim();
     }
 
-    // Conversational renames are the only channel mutation. Deduplicate the
-    // same rename across channels for a short window even without an owner key.
+    // Renames have an additional short cross-channel deduplication window.
+    // Other explicit owner requests share a key only when the owner supplies one.
     if (envelope.idempotencyKey === null) {
       const identity = identityRequest(envelope.text);
       if (identity && identity.kind !== 'get') {

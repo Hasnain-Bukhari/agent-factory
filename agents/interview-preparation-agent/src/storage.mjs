@@ -172,6 +172,17 @@ export async function readJson(file, fallback) {
   }
 }
 
+export async function initializeJson(file, defaults, migrate = value => value) {
+  const existing = await readJson(file, null);
+  if (existing !== null && migrate(existing) === existing) return existing;
+  return serialize(file, () => withFileLock(file, async () => {
+    const current = await readJson(file, null);
+    const next = current === null ? defaults : migrate(current);
+    if (next !== current) await replaceFile(file, `${stringifyJson(next, 2)}\n`);
+    return next;
+  }));
+}
+
 export async function updateJson(file, fallback, update) {
   if (typeof update !== 'function') throw new TypeError('JSON update must be a function.');
   return serialize(file, () => withFileLock(file, async () => {

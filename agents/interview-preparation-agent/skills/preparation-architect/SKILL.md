@@ -29,6 +29,9 @@ Build a coherent, reviewable preparation plan from sourced requirements, evidenc
 - Keep task completion separate from demonstrated understanding. Include diagnostics or practice where new observed evidence is needed.
 - Carry unfinished work forward explicitly. Do not silently mark work complete, erase it, or overload later dates.
 - For rapid preparation, narrow scope transparently and identify deferred risks instead of implying full readiness.
+- Give Day 1 a cold exercise and a verified reading section when one is available. Include an exact starting point, the reason it matters in an interview, an intermediate artifact, questions, time allocations and a check the owner can reproduce.
+- Organize longer plans around weekly objectives, dated milestones, repeated retrieval, realistic failure variants and timed mocks. Progress from the owner's demonstrated depth. Use realistic operating constraints for senior exercises, and include rollout, ownership and cross-team consequences for staff-level decisions.
+- Treat role, stack, markets, and time as configurable inputs. Consolidate the same practice activity when companies share it, then preserve deeper or company-specific follow-up work and its deadline.
 
 ## Present a reviewable result
 

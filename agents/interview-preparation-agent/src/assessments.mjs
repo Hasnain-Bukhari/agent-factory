@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { appendJsonl, createStableId, readJson, readJsonl, updateJson, writeJson } from './storage.mjs';
+import { appendJsonl, createStableId, readJson, readJsonl, updateJson, initializeJson } from './storage.mjs';
 import { readMockRegistry } from './mocks.mjs';
 import { readPracticeRegistry } from './practice.mjs';
 
@@ -79,7 +79,8 @@ export function validateAssessmentRegistry(value) { object(value, 'Assessment re
 export const defaultAssessmentRegistry = () => ({ version: 1, assessments: [], updated_at: new Date().toISOString() });
 export const assessmentRegistryFile = memoryDir => path.join(memoryDir, 'assessments.json');
 export const assessmentAuditFile = memoryDir => path.join(memoryDir, 'assessment-audit.jsonl');
-export async function initializeAssessmentRegistry(memoryDir) { const file = assessmentRegistryFile(memoryDir); const current = await readJson(file, null); if (current === null) await writeJson(file, defaultAssessmentRegistry()); else validateAssessmentRegistry(current); return file; }
+export async function initializeAssessmentRegistry(memoryDir) { const file = assessmentRegistryFile(memoryDir); const current = await initializeJson(file, defaultAssessmentRegistry());
+  validateAssessmentRegistry(current); return file; }
 export async function readAssessmentRegistry(file) { return validateAssessmentRegistry(await readJson(file)); }
 
 function sourceState(sourceType, sessionId, practice, mocks) {

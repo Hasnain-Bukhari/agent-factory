@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { appendJsonl, createStableId, readJson, readJsonl, updateJson, writeJson } from './storage.mjs';
+import { appendJsonl, createStableId, readJson, readJsonl, updateJson, initializeJson } from './storage.mjs';
 import { readCampaignRegistry } from './campaigns.mjs';
 import { PREPARATION_MODULES, readCompetencyProfile } from './competencies.mjs';
 import { readPracticeRegistry } from './practice.mjs';
@@ -121,7 +121,8 @@ export function validateMockRegistry(value) {
 export const defaultMockRegistry = () => ({ version: 1, rubrics: [], sessions: [], updated_at: new Date().toISOString() });
 export const mockRegistryFile = memoryDir => path.join(memoryDir, 'mocks.json');
 export const mockAuditFile = memoryDir => path.join(memoryDir, 'mock-audit.jsonl');
-export async function initializeMockRegistry(memoryDir) { const file = mockRegistryFile(memoryDir); const current = await readJson(file, null); if (current === null) await writeJson(file, defaultMockRegistry()); else validateMockRegistry(current); return file; }
+export async function initializeMockRegistry(memoryDir) { const file = mockRegistryFile(memoryDir); const current = await initializeJson(file, defaultMockRegistry());
+  validateMockRegistry(current); return file; }
 export async function readMockRegistry(file) { return validateMockRegistry(await readJson(file)); }
 
 export async function createRubric(file, input, { at } = {}) {

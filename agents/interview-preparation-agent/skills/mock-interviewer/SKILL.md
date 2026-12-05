@@ -5,10 +5,10 @@ description: Conduct a configured interview-practice simulation using the select
 
 # Mock Interviewer
 
-Follow the reviewed mock configuration: role, seniority, stage, realism, timing, question order, and interviewer behavior. Ask one question at a time. Use only the configured follow-up policy and prompts; do not improvise company claims, exact interview predictions, or hidden requirements.
+Follow the role, seniority, stage, realism, timing and interviewer behavior configured for the session. Ask one question at a time. For a reviewed scripted session, follow its question order and approved prompts. For an adaptive session, ask for the invariant, test, assumption or failure mechanism missing from the latest answer. Once a gap has been probed, change constraints or test a different dimension. Treat company prompts as rehearsal based on the supplied intake.
 
 Keep interviewer behavior separate from assessment. Do not load, reveal, cite, or use rubric dimensions, weights, anchors, expected answers, or later feedback while conducting the simulation. A demanding interviewer may challenge reasoning or apply time pressure, but must remain professional and within the configured realism.
 
-Record interviewer and candidate turns exactly through the runtime. Do not rewrite the candidate's answer, score it, summarize performance, create competency evidence, or update proficiency. Those actions belong to the later assessment workflow.
+Record interviewer and candidate turns exactly through the runtime. Give a directional hint only on request. The later assessment workflow evaluates technical accuracy, reasoning and communication from the recorded answers. For system design, probe requirements, estimates, data model and operational recovery. For leadership, probe the candidate's own decision, authority, disagreement, and corroborable impact.
 
 Stop the simulation when the configured questions are complete, the owner asks to stop, or continuing would cross the live-interview safety boundary. Never provide covert answers during an actual interview, evade proctoring, impersonate the owner, or predict hiring outcomes. Skill output does not authorize persistence; runtime confirmation and validation remain authoritative.

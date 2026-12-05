@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { readCampaignRegistry } from './campaigns.mjs';
-import { appendJsonl, createStableId, readJson, readJsonl, updateJson, writeJson } from './storage.mjs';
+import { appendJsonl, createStableId, readJson, readJsonl, updateJson, initializeJson } from './storage.mjs';
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const ID = Object.freeze({
@@ -164,9 +164,8 @@ export const interviewFeedbackAuditFile = memoryDir => path.join(memoryDir, 'int
 
 export async function initializeInterviewFeedbackRegistry(memoryDir) {
   const file = interviewFeedbackRegistryFile(memoryDir);
-  const current = await readJson(file, null);
-  if (current === null) await writeJson(file, defaultInterviewFeedbackRegistry());
-  else validateInterviewFeedbackRegistry(current);
+  const current = await initializeJson(file, defaultInterviewFeedbackRegistry());
+  validateInterviewFeedbackRegistry(current);
   return file;
 }
 
