@@ -2,18 +2,23 @@
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { createAgent } from './src/agent.mjs';
+import { controlBackground, runBackgroundWorker } from './src/background-channels.mjs';
 import { briefingSchedules } from './src/briefing.mjs';
 import { connectCalendar, createCalendar } from './src/calendar.mjs';
+import { calendarSelection, createSelectedCalendar, setCalendarProvider, withCalendarWriteLock } from './src/calendar-selection.mjs';
 import { connectGmail, createGmail } from './src/gmail.mjs';
-import { calendarCredentials, configuredChannels, gmailCredentials, pollChannel, saveCalendarCredentials, saveGmailCredentials, setupChannel } from './src/channels.mjs';
+import { channelNames, runChannelService } from './src/channel-service.mjs';
+import { runChannelSetup } from './src/channel-setup.mjs';
+import { calendarCredentials, gmailCredentials, outlookCalendarCredentials, outlookTestCredentials,
+  saveCalendarCredentials, saveGmailCredentials, saveOutlookCalendarCredentials, saveOutlookTestCredentials, whatsappLinkAvailable } from './src/channels.mjs';
 import { inspectCoordination } from './src/coordination.mjs';
 import { createCodexProvider } from './src/model.mjs';
+import { connectOutlookCalendar, createOutlookCalendar } from './src/outlook-calendar.mjs';
+import { runOutlookTestSetup } from './src/outlook-test-setup.mjs';
 import { createResearch } from './src/research.mjs';
 import { weeklyWorkflowId } from './src/routines.mjs';
-import { createScheduler } from './src/scheduler.mjs';
 import { createStore, withLock } from './src/storage.mjs';
 import { inspectWatches } from './src/watches.mjs';
 
@@ -27,45 +32,6 @@ function option(flag) {
   return index === -1 ? undefined : argumentsFor[index + 1];
 }
 
-async function serve(store, agent, calendar, gmail, research) {
-  const channels = configuredChannels();
-  const selection = option('--channel');
-  if (selection && !['telegram', 'whatsapp'].includes(selection)) throw new Error('Choose telegram or whatsapp.');
-  const entries = Object.entries(channels).filter(([key]) => !selection || key === selection);
-  if (!entries.length) throw new Error('Set up a private Telegram or WhatsApp account first.');
-  return withLock(path.join(store.directory, 'service.lock'), async () => {
-    const send = Object.fromEntries(entries.map(([channel, { client, owner }]) => [channel, {
-      ownerId: owner,
-      send: text => client.send(owner, text, undefined, true)
-    }]));
-    const scheduler = createScheduler({ store, calendar, gmail, research, send });
-    await scheduler.recover();
-    const stopping = new AbortController();
-    const stop = () => stopping.abort();
-    process.on('SIGINT', stop);
-    process.on('SIGTERM', stop);
-    const signal = stopping.signal;
-    const pollers = entries.map(([channel, { client, owner }]) => pollChannel({ channel, owner, client, store, agent, signal }));
-    console.log('Personal Assistant is listening on ' + entries.map(([channel]) => channel).join(' and ') + '.');
-    let researchTick;
-    try {
-      while (!signal.aborted) {
-        researchTick ??= scheduler.tickResearch()
-          .catch(() => console.error('The scheduler could not verify its latest research tick. Check assistant status.'))
-          .finally(() => { researchTick = null; });
-        try { await scheduler.tick(); }
-        catch { console.error('The scheduler could not verify its latest tick. Check assistant status.'); }
-        await delay(5000, null, { signal }).catch(() => {});
-      }
-    } finally {
-      stopping.abort();
-      await Promise.allSettled([...pollers, researchTick]);
-      process.off('SIGINT', stop);
-      process.off('SIGTERM', stop);
-    }
-  }, 0);
-}
-
 async function canonicalTarget(file) {
   try { return await realpath(file); }
   catch (error) {
@@ -77,21 +43,14 @@ async function canonicalTarget(file) {
 async function main() {
   const action = process.argv[2] || 'help';
   switch (action) {
-    case 'telegram-setup':
-    case 'whatsapp-setup': {
+    case 'setup-outlook-test':
+      return runOutlookTestSetup({ calendarName: option('--calendar'), clientId: option('--client-id'), tenant: option('--tenant'),
+        whatsappLinked: whatsappLinkAvailable, readCredentials: outlookTestCredentials, saveCredentials: saveOutlookTestCredentials });
+    case 'whatsapp-setup':
+    case 'telegram-setup': {
       const channel = action.split('-')[0];
-      const ownerId = option('--owner-id');
-      if (!ownerId) throw new Error('Supply the private account identifier with --owner-id.');
-      setupChannel(channel, ownerId);
-      console.log('Private ' + channel + ' settings verified in macOS Keychain.');
-      return;
-    }
-    case 'calendar-connect': {
-      const clientFile = option('--client');
-      if (!clientFile) throw new Error('Supply the location of your Google Desktop OAuth client file with --client.');
-      await connectCalendar({ clientFile, repositoryDir: repository, saveCredentials: saveCalendarCredentials });
-      console.log('Google Calendar consent is saved in macOS Keychain.');
-      return;
+      if (argumentsFor.length) throw new Error(`Run npm run ${channel}:setup without arguments for private verification.`);
+      return runChannelSetup(channel);
     }
     case 'gmail-connect': {
       const clientFile = option('--client');
@@ -101,10 +60,13 @@ async function main() {
       return;
     }
     case 'help':
-      console.log('Personal Assistant · npm run init | npm run chat | npm run status | npm run serve');
+      console.log('Personal Assistant · npm run init | npm run chat | npm run status | npm run channels:start | npm run channels:stop | npm run serve | npm run calendar:use -- google|outlook|none | npm run setup:outlook-test');
       return;
     default:
-      if (!['init', 'chat', 'status', 'serve'].includes(action)) throw new Error('Unknown action. Run node personal-assistant.mjs help.');
+      if (!['init', 'chat', 'status', 'serve', 'calendar-connect', 'calendar-outlook-connect', 'calendar-use',
+        'channels-start', 'channels-stop', 'channels-worker'].includes(action)) {
+        throw new Error('Unknown action. Run node personal-assistant.mjs help.');
+      }
   }
 
   const target = await canonicalTarget(memoryDir);
@@ -113,8 +75,42 @@ async function main() {
   if (insideRepo && !(relative[0] === 'agents' && relative[1] === 'personal-assistant-agent' && relative[2] === 'memory')) {
     throw new Error('Use the Personal Assistant memory namespace or a directory outside this repository.');
   }
+  const selection = action === 'serve' ? (option('--channel') ?? (argumentsFor.includes('--channel') ? '' : 'all')) : argumentsFor[0];
+  if ((action === 'serve' || action.startsWith('channels-')) && !['all', ...channelNames].includes(selection)) {
+    throw new Error('Choose telegram, whatsapp, or all channels.');
+  }
+  if (action === 'channels-start' || action === 'channels-stop') {
+    const operation = action === 'channels-start' ? 'start' : 'stop';
+    const result = await controlBackground({ directory: target, entry: fileURLToPath(import.meta.url), operation, selection });
+    if (operation === 'start') console.log('Personal Assistant is running in the background on ' + result.active.join(' and ') + '.');
+    else if (result.stopped.length) console.log('Stopped accepting new requests on ' + result.stopped.join(' and ') + '. In-flight work can finish.');
+    else console.log('The selected Personal Assistant channels are already stopped in the background.');
+    return;
+  }
   const store = createStore(target);
-  await store.init();
+  const outlookLock = operation => withLock(path.join(target, 'outlook-credential.lock'), operation);
+  if (action !== 'channels-worker') await store.init();
+  if (action === 'calendar-use') {
+    const selected = argumentsFor[0];
+    await setCalendarProvider(store, selected);
+    console.log(selected === 'none' ? 'Calendar is disabled. Local planning and standalone reminders are available.'
+      : (selected === 'google' ? 'Google Calendar' : 'Outlook Calendar') + ' is selected. A connection is required to read or schedule events.');
+    return;
+  }
+  if (action === 'calendar-connect') {
+    const clientFile = option('--client');
+    if (!clientFile) throw new Error('Supply the location of your Google Desktop OAuth client file with --client.');
+    await connectCalendar({ clientFile, repositoryDir: repository,
+      saveCredentials: credentials => withCalendarWriteLock(store, () => saveCalendarCredentials(credentials)) });
+    console.log('Google Calendar consent is saved in macOS Keychain.');
+    return;
+  }
+  if (action === 'calendar-outlook-connect') {
+    await connectOutlookCalendar({ clientId: option('--client-id'), tenant: option('--tenant'),
+      saveCredentials: credentials => withCalendarWriteLock(store, () => outlookLock(() => saveOutlookCalendarCredentials(credentials))) });
+    console.log('Outlook Calendar consent is saved in macOS Keychain. Run npm run calendar:use -- outlook to select it.');
+    return;
+  }
   if (action === 'init') {
     console.log('Personal Assistant storage is ready.');
     return;
@@ -135,6 +131,7 @@ async function main() {
     console.log(JSON.stringify({
       agent_name: state.settings.agent_name ?? 'Personal Assistant',
       timezone: 'Asia/Bangkok',
+      calendar_provider: calendarSelection(state.settings),
       briefing_time: briefings.morning?.time ?? null, delivery_channel: state.settings.destination?.channel ?? null,
       briefing_schedules: Object.fromEntries(Object.entries(briefings).map(([kind, { time, weekday, status }]) =>
         [kind, kind === 'weekly' ? { time, weekday, status: status ?? 'active', workflow: weeklyWorkflowId } : { time, weekday }])),
@@ -142,7 +139,8 @@ async function main() {
       active_notes: state.notes.filter(note => !note.archived).length,
       pending_reminders: state.reminders.filter(reminder => reminder.status === 'pending').length,
       calendar_actions_needing_review: Object.values(state.calendarWrites ?? {}).filter(job => job.status === 'open')
-        .map(({ key, origin, op, updatedAt }) => ({ reference: key, channel: origin.split(':')[0], operation: op, updated_at: updatedAt })),
+        .map(({ key, origin, op, updatedAt, provider }) => ({ reference: key, channel: origin.split(':')[0], operation: op,
+          provider: provider ?? 'google', updated_at: updatedAt })),
       gmail_sends_needing_review: Object.values(state.emailSends ?? {}).filter(job => ['sending', 'uncertain'].includes(job.status))
         .map(({ id, origin, at }) => ({ draft: id, channel: origin.split(':')[0], started_at: at })),
       tracked_gmail_replies: Object.values(state.emailTracks ?? {}).filter(record => !record.closedAt).length,
@@ -155,12 +153,18 @@ async function main() {
     return;
   }
 
-  const calendar = createCalendar({ readCredentials: calendarCredentials });
+  const calendar = createSelectedCalendar({ store, google: createCalendar({ readCredentials: calendarCredentials }),
+    outlook: createOutlookCalendar({ readCredentials: outlookCalendarCredentials, rotateCredentials: (previous, updated) => outlookLock(() => {
+      const current = outlookCalendarCredentials();
+      if (current?.grant_id === previous.grant_id && current.refresh_token === previous.refresh_token) saveOutlookCalendarCredentials(updated);
+    }) }) });
   const gmail = createGmail({ readCredentials: gmailCredentials });
   const provider = createCodexProvider();
   const research = createResearch({ provider });
   const agent = createAgent({ store, calendar, gmail, research, provider });
-  if (action === 'serve') return serve(store, agent, calendar, gmail, research);
+  const service = { store, agent, calendar, gmail, research, selection };
+  if (action === 'serve') return runChannelService(service);
+  if (action === 'channels-worker') return runBackgroundWorker(service);
   const message = option('--message');
   if (argumentsFor.includes('--message')) {
     if (!message?.trim()) throw new Error('Supply a text request after --message.');

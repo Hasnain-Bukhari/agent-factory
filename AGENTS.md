@@ -10,6 +10,7 @@ These instructions apply to the whole repository. A nested `AGENTS.md` may add s
 - Do not introduce a required shared runtime until reuse is demonstrated across at least two agents.
 - Do not read or write another agent's memory namespace.
 - Keep user setup code-free: automate project changes and explain only unavoidable consent or account-connection actions.
+- Use the messaging setup and background command conventions in `AGENT_STANDARD.md` for new agents and approved integration changes. Keep pairing, runtime controls, and saved connections inside the owning agent's namespace.
 - Start new agents from `templates/agent/` and replace the domain-specific guidance before treating the agent as complete.
 
 ## Safety and data

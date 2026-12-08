@@ -11,8 +11,17 @@
     "status": "node personal-assistant.mjs status",
     "gmail:connect": "node personal-assistant.mjs gmail-connect",
     "calendar:connect": "node personal-assistant.mjs calendar-connect",
+    "calendar:outlook-connect": "node personal-assistant.mjs calendar-outlook-connect",
+    "calendar:use": "node personal-assistant.mjs calendar-use",
+    "setup:outlook-test": "node personal-assistant.mjs setup-outlook-test",
     "telegram:setup": "node personal-assistant.mjs telegram-setup",
+    "telegram:start": "node personal-assistant.mjs channels-start telegram",
+    "telegram:stop": "node personal-assistant.mjs channels-stop telegram",
     "whatsapp:setup": "node personal-assistant.mjs whatsapp-setup",
+    "whatsapp:start": "node personal-assistant.mjs channels-start whatsapp",
+    "whatsapp:stop": "node personal-assistant.mjs channels-stop whatsapp",
+    "channels:start": "node personal-assistant.mjs channels-start all",
+    "channels:stop": "node personal-assistant.mjs channels-stop all",
     "test": "node --test"
   }
 }

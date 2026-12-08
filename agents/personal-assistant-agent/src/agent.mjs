@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { administrationAction, administrationContext, administrationReads } from './administration.mjs';
 import { isDailyPlanRequest, makeBriefing, makeDailyPlan, setBriefingSchedule, showBriefingSchedules } from './briefing.mjs';
 import { CalendarError } from './calendar.mjs';
+import { calendarRevision, resolveCalendar } from './calendar-selection.mjs';
 import {
   applyCalendarWrite, calendarGated, calendarReads, prepareCalendar, prepareLink, prepDue, prepTitle, previewCalendarRetry,
   queueCalendarWrites, readCalendar
@@ -131,6 +132,7 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
       const accepted = await store.change(state => {
         if (now() >= expiresAt || state.emailTurns?.[scope] !== item.emailCapture.turn) return null;
         if (item.operation) return localAction(state, item.operation, now());
+        if (calendarRevision(state.settings) !== (item.calendarRevision ?? null)) return null;
         queueCalendarWrites(state, [item], scope, now());
         return true;
       });
@@ -138,14 +140,17 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
       if (typeof accepted === 'string') return accepted;
     }
     if (item.retryKey) {
-      return applyCalendarWrite({ calendar, store, key: item.retryKey, origin: originKey(origin), expiresAt, now });
+      return applyCalendarWrite({ calendar, store, key: item.retryKey, origin: originKey(origin), expiresAt, now,
+        selectionRevision: item.calendarRevision ?? null });
     }
     if (action.op === 'calendar.prepare_reminder') {
-      const event = await calendar.get(item.link.id, item.link.connection);
+      const selected = await resolveCalendar(calendar);
+      const event = await selected.get(item.link.id, item.link.connection);
       const link = prepareLink(event, item.link.connection, item.link.leadMinutes);
       if (JSON.stringify(link) !== JSON.stringify(item.link)) return 'The event changed after preview. Review it and ask again.';
       return store.change(state => {
         const current = now();
+        if (calendarRevision(state.settings) !== (item.calendarRevision ?? null)) return 'The selected calendar changed. Request a new preview.';
         if (current >= expiresAt || prepDue(link) <= current) return 'That preparation reminder approval or due time has passed.';
         return savePreparationReminder(state, link, prepDue(link), prepTitle(link), current);
       });
@@ -485,6 +490,7 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
         if (protectedProposal) {
           if (state.calendarTurns?.[scope] !== turnId) return false;
         }
+        if (prepared.some(item => item.calendarRevision !== undefined && item.calendarRevision !== calendarRevision(state.settings))) return false;
         if (!prepared.length) return true;
         for (const [key, pending] of Object.entries(state.confirmations)) if (pending.expiresAt <= at) delete state.confirmations[key];
         state.confirmations[scope] = { code, items: prepared, expiresAt: expires(now(), 10) };

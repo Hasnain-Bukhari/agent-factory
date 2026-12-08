@@ -199,7 +199,8 @@ export function eventTiming(event) {
 
 export function eventLine(event, showReference = false) {
   return '- ' + event.title.slice(0, 200) + ' · ' + eventTiming(event)
-    + (showReference ? ' [event:' + event.id + ']' + (event.seriesId ? ' [series:' + event.seriesId + ']' : '') : '');
+    + (showReference ? ' [event:' + (event.reference ?? event.id) + ']'
+      + (event.seriesId ? ' [series:' + (event.seriesReference ?? event.seriesId) + ']' : '') : '');
 }
 
 export const connectCalendar = options => connectGoogle({

@@ -6,8 +6,9 @@ import { RejectedDelivery } from './scheduler.mjs';
 const service = 'agent-factory.personal-assistant-agent';
 const timeout = (ms, signal) => signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
 const safeTelegramId = value => /^[1-9]\d{0,19}$/.test(String(value));
-const safeWhatsAppId = value => /^user:[a-zA-Z0-9._-]{1,150}$/.test(String(value));
+const safeWhatsAppId = value => typeof value === 'string' && /^user:[a-zA-Z0-9._-]{1,150}$/.test(value);
 const isOwner = { telegram: safeTelegramId, whatsapp: safeWhatsAppId };
+export const channelLinkCode = /^Link PA [a-f0-9]{32}$/;
 const telegramCursorMaxAge = 6 * 86_400_000;
 const preSubmissionErrors = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
 
@@ -29,28 +30,19 @@ export function getSecret(account) {
   }
 }
 
-export function saveSetting(account, value) {
+export function saveSetting(account, value, { replace = true } = {}) {
   // This path accepts account identifiers and base64url-encoded OAuth data.
   // Send it through stdin, never as an argument visible in process listings.
   if (!/^[a-zA-Z0-9:._-]+$/.test(value)) throw new Error('Invalid Keychain setting.');
   try {
     execFileSync('/usr/bin/security', ['-i'], {
-      input: 'add-generic-password -U -s ' + service + ' -a ' + account + ' -w ' + value + '\n',
+      input: 'add-generic-password' + (replace ? ' -U' : '') + ' -s ' + service + ' -a ' + account + ' -w ' + value + '\n',
       stdio: ['pipe', 'ignore', 'ignore'], timeout: 15000
     });
     if (getSecret(account) !== value) throw new Error();
   } catch {
     throw new Error('The assistant could not verify the macOS Keychain entry.');
   }
-}
-
-export function setupChannel(channel, ownerId) {
-  if (!isOwner[channel]?.(ownerId)) throw new Error('Enter the correct private ' + channel + ' owner ID.');
-  const account = channel + '-credential';
-  console.log('Enter the agent-specific ' + channel + ' credential in the hidden Keychain prompt.');
-  execFileSync('/usr/bin/security', ['add-generic-password', '-U', '-s', service, '-a', account, '-w'], { stdio: 'inherit' });
-  if (!getSecret(account)) throw new Error('The channel credential could not be verified in Keychain.');
-  saveSetting(channel + '-owner', ownerId);
 }
 
 export function calendarCredentials() {
@@ -60,6 +52,52 @@ export function calendarCredentials() {
 
 export function saveCalendarCredentials(credentials) {
   saveSetting('google-calendar-oauth', Buffer.from(JSON.stringify(credentials)).toString('base64url'));
+}
+
+export function outlookCalendarCredentials() {
+  const value = getSecret('outlook-calendar-oauth');
+  return value && JSON.parse(Buffer.from(value, 'base64url').toString('utf8'));
+}
+
+export function saveOutlookCalendarCredentials(credentials) {
+  saveSetting('outlook-calendar-oauth', Buffer.from(JSON.stringify(credentials)).toString('base64url'));
+}
+
+export function outlookTestCredentials() {
+  const value = getSecret('outlook-calendar-test-oauth');
+  return value && JSON.parse(Buffer.from(value, 'base64url').toString('utf8'));
+}
+
+export function saveOutlookTestCredentials(credentials) {
+  saveSetting('outlook-calendar-test-oauth', Buffer.from(JSON.stringify(credentials)).toString('base64url'));
+}
+
+function settingExists(account) {
+  try {
+    execFileSync('/usr/bin/security', ['find-generic-password', '-s', service, '-a', account], { stdio: 'ignore', timeout: 10_000 });
+    return true;
+  } catch (error) {
+    if (error.status === 44) return false; // macOS errSecItemNotFound (-25300).
+    throw new Error('This assistant’s macOS Keychain settings could not be checked.');
+  }
+}
+
+export function channelLinkState(channel) {
+  if (settingExists(channel + '-binding')) return 'linked';
+  const hasOwner = settingExists(channel + '-owner');
+  const hasCredential = settingExists(channel + '-credential');
+  if (!hasOwner && !hasCredential) return 'missing';
+  return hasOwner && hasCredential && isOwner[channel](getSecret(channel + '-owner')) ? 'linked' : 'incomplete';
+}
+
+export function whatsappLinkAvailable() {
+  try { return channelLinkState('whatsapp') === 'linked'; }
+  catch { return false; }
+}
+
+export function saveChannelBinding(channel, { owner, credential }) {
+  if (!isOwner[channel](owner) || !credential) throw new Error('Invalid private channel link.');
+  saveSetting(channel + '-binding', Buffer.from(JSON.stringify({ owner, credential })).toString('base64url'), { replace: false });
 }
 
 export function gmailCredentials() {
@@ -87,18 +125,33 @@ async function parseResponse(response, { delivery = false, telegram = false } = 
   return { parsed, raw };
 }
 
-export function createTelegramClient({ credential, fetchImpl = fetch }) {
+export function createTelegramClient({ credential, fetchImpl = fetch, enrollment = false }) {
   const request = async (method, body, { signal, delivery = false } = {}) => {
     const url = 'https://api.telegram.org/bot' + credential + '/' + method;
-    const response = await channelFetch(fetchImpl, url, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-      signal: timeout(35000, signal), redirect: 'error'
-    }, delivery);
+    let response;
+    try {
+      response = await channelFetch(fetchImpl, url, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+        signal: timeout(35000, signal), redirect: 'error'
+      }, delivery);
+    } catch (error) {
+      if (enrollment) throw new Error('Telegram could not be reached. Check your connection and try again.');
+      throw error;
+    }
+    if (enrollment && response.status === 409) throw new Error('This Telegram bot already has a poller or webhook. Pair a dedicated bot.');
+    if (enrollment && [401, 404].includes(response.status)) throw new Error('Telegram did not accept this bot token.');
     return (await parseResponse(response, { delivery, telegram: true })).parsed.result;
   };
   return {
+    async checkEnrollment(signal) {
+      const webhook = await request('getWebhookInfo', {}, { signal });
+      if (typeof webhook?.url !== 'string') throw new Error('Telegram did not verify this bot’s webhook status.');
+      if (webhook.url) throw new Error('This Telegram bot already has a webhook. Pair a dedicated bot.');
+    },
     async poll(cursor, signal) {
-      const result = await request('getUpdates', { ...(cursor != null ? { offset: cursor } : {}), timeout: 20, allowed_updates: ['message'] }, { signal });
+      // A short poll without an offset leaves the queue and any long poll in place.
+      const query = enrollment ? { timeout: 0 } : { ...(cursor != null ? { offset: cursor } : {}), timeout: 20, allowed_updates: ['message'] };
+      const result = await request('getUpdates', query, { signal });
       if (!Array.isArray(result)) throw new Error('Invalid Telegram poll result.');
       const updates = result.filter(update => Number.isSafeInteger(update?.update_id) && update.update_id >= 0 && update.update_id < Number.MAX_SAFE_INTEGER)
         .sort((a, b) => a.update_id - b.update_id);
@@ -107,7 +160,12 @@ export function createTelegramClient({ credential, fetchImpl = fetch }) {
         if (message?.chat?.type !== 'private' || message.from?.is_bot || message.sender_chat
           || !Number.isSafeInteger(message.chat.id) || message.chat.id !== message.from?.id || typeof message.text !== 'string'
           || !Number.isSafeInteger(message.message_id) || message.message_id <= 0) return [];
-        return [{ ownerId: String(message.from.id), id: 'message:' + message.message_id, updateId: String(update.update_id), text: message.text }];
+        if (enrollment && (!safeTelegramId(message.from.id) || message.from.is_bot !== false || !Number.isSafeInteger(message.date)
+          || message.forward_origin || message.forward_date || message.forward_from || message.forward_from_chat || message.forward_sender_name
+          || message.is_automatic_forward || message.via_bot || message.business_connection_id || message.guest_query_id)) return [];
+        if (!enrollment && channelLinkCode.test(message.text)) return [];
+        return [{ ownerId: String(message.from.id), id: 'message:' + message.message_id,
+          updateId: String(update.update_id), text: message.text, ...(enrollment ? { timestamp: message.date } : {}) }];
       });
       return { messages, cursor: updates.length ? updates.at(-1).update_id + 1 : cursor };
     },
@@ -122,22 +180,36 @@ export function createTelegramClient({ credential, fetchImpl = fetch }) {
 
 const WHATSAPP = 'https://api.whatsapp.com/agent/v1';
 
-export function createWhatsAppClient({ credential, fetchImpl = fetch }) {
+export function createWhatsAppClient({ credential, fetchImpl = fetch, enrollment = false }) {
   const headers = { authorization: 'Bearer ' + credential, accept: 'application/json' };
   return {
     async poll(cursor, signal) {
       const url = new URL(WHATSAPP + '/updates');
       url.search = new URLSearchParams({ limit: '50', timeout: '20', ...(cursor != null ? { offset: cursor } : {}) });
-      const response = await fetchImpl(url, { headers, signal: timeout(35000, signal), redirect: 'error' });
+      let response;
+      try { response = await fetchImpl(url, { headers, signal: timeout(35000, signal), redirect: 'error' }); }
+      catch { throw new Error('WhatsApp polling failed. Check your connection and try again.'); }
+      if (enrollment && [400, 401, 403].includes(response.status)) throw new Error('WhatsApp did not accept this Personal Agent API key.');
+      if (enrollment && response.status === 409) throw new Error('Another process is already using this WhatsApp Personal Agent API key.');
       const { parsed, raw } = await parseResponse(response);
       const exact = raw.match(/"next_offset"\s*:\s*(-?\d+)/)?.[1] ?? parsed?.next_offset;
       const messages = [];
+      if (enrollment && response.status !== 204 && (parsed?.object !== 'whatsapp_agent_platform' || !Array.isArray(parsed.entry)
+        || parsed.entry.length !== 1 || !/^\d+$/.test(parsed.entry[0]?.id ?? '') || !Array.isArray(parsed.entry[0]?.changes)
+        || parsed.entry[0].changes.length !== 1)) {
+        throw new Error('WhatsApp did not return a verified Personal Agent update.');
+      }
       for (const entry of Array.isArray(parsed?.entry) ? parsed.entry : []) {
         for (const change of Array.isArray(entry?.changes) ? entry.changes : []) {
+          if (enrollment && (change?.field !== 'messages' || change.value?.messaging_product !== 'whatsapp')) {
+            throw new Error('WhatsApp did not return a verified Personal Agent update.');
+          }
           const batch = change?.value?.messages;
           for (const message of Array.isArray(batch) ? batch : []) {
             if (message?.type !== 'text' || message.group_id || message.group || message.chat?.type === 'group'
               || !safeWhatsAppId(message.from) || typeof message.text?.body !== 'string' || typeof message.id !== 'string') continue;
+            if (enrollment ? !/^\d+$/.test(message.timestamp ?? '') || !message.id || message.id.length > 256
+              : channelLinkCode.test(message.text.body)) continue;
             messages.push({ ownerId: message.from, id: message.id, text: message.text.body });
           }
         }
@@ -164,9 +236,21 @@ export function createWhatsAppClient({ credential, fetchImpl = fetch }) {
 export function configuredChannels() {
   const clients = {};
   for (const [channel, factory] of Object.entries({ telegram: createTelegramClient, whatsapp: createWhatsAppClient })) {
-    const credential = getSecret(channel + '-credential');
-    const owner = getSecret(channel + '-owner');
-    if (credential && isOwner[channel](owner)) clients[channel] = { owner, client: factory({ credential }) };
+    try {
+      const account = channel + '-binding';
+      let binding;
+      if (settingExists(account)) {
+        const saved = getSecret(account);
+        if (saved) binding = JSON.parse(Buffer.from(saved, 'base64url').toString('utf8'));
+      } else {
+        binding = { owner: getSecret(channel + '-owner'), credential: getSecret(channel + '-credential') };
+      }
+      if (isOwner[channel](binding?.owner) && typeof binding.credential === 'string' && binding.credential) {
+        clients[channel] = { owner: binding.owner, client: factory({ credential: binding.credential }) };
+      }
+    } catch {
+      // Leave the other channel usable if this channel's settings cannot be read.
+    }
   }
   return clients;
 }
@@ -190,6 +274,7 @@ export async function pollOnce({ store, agent, channel, owner, client, signal, c
     ? null : transportState?.cursor ?? null;
   const batch = await client.poll(cursor, signal);
   for (const message of batch.messages) {
+    if (signal?.aborted) return;
     if (message.ownerId !== owner || typeof message.text !== 'string' || !message.text.trim()
       || typeof message.id !== 'string' || !message.id || message.id.length > 256) continue;
     const key = digest(message.id);

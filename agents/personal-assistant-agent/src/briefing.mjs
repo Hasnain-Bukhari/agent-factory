@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { CalendarError, eventLine, eventTime } from './calendar.mjs';
+import { calendarLabel, resolveCalendar } from './calendar-selection.mjs';
 import { formatCoordinationSchedule, readCoordinationSchedule } from './coordination.mjs';
 import { emailBriefingCounts } from './email-assistant.mjs';
 import { localBriefing, overdue } from './records.mjs';
@@ -142,9 +143,12 @@ function planningSections(state, now, today, end) {
 
 async function readCalendar(calendar, day, end = shiftDay(day, 1)) {
   try {
-    return { events: await calendar.list(windowFor(day, end)) };
+    calendar = await resolveCalendar(calendar);
+    return { name: calendarLabel(calendar), revision: calendar?.revision ?? null, events: await calendar.list(windowFor(day, end)) };
   } catch (error) {
-    return { status: error instanceof CalendarError ? error.message : 'Google Calendar could not be read.', retryable: !error?.disconnected };
+    const name = calendarLabel(calendar);
+    return { name, revision: calendar?.revision ?? null, status: error instanceof CalendarError ? error.message : name + ' could not be read.',
+      retryable: !error?.disconnected };
   }
 }
 
@@ -167,15 +171,16 @@ export function renderBriefing(state, now, kind, { schedule, mail }) {
   const { sections, notices = [] } = morning ? { sections: morningSections(state, now, today) }
     : kind === 'evening' ? eveningSections(state, now, today, tomorrow) : { sections: planningSections(state, now, today, end) };
   const events = (schedule?.events ?? []).filter(event => !period || eventTime(event.end, event.allDay) > Date.parse(now));
+  const calendarName = schedule?.name ?? 'Google Calendar';
   const limit = morning || period ? 6 : 4;
   const calendarLimited = events.length > limit;
   if (schedule) {
     if (events.length) {
-      sections.unshift((morning ? 'Google Calendar' : period ? 'Upcoming Google Calendar events' : 'Google Calendar tomorrow') + '\n' + events.slice(0, limit)
+      sections.unshift((morning ? calendarName : period ? 'Upcoming ' + calendarName + ' events' : calendarName + ' tomorrow') + '\n' + events.slice(0, limit)
         .map(event => eventLine(morning ? event : { ...event, title: compact(event.title) })).join('\n'));
     }
-    if (calendarLimited) notices.push('Google Calendar coverage is partial. Showing ' + limit + ' of ' + events.length + ' events.');
-    if (!events.length) notices.push(schedule.status ?? 'Google Calendar has no events ' + (morning ? 'today.' : period ? 'in this period.' : 'tomorrow.'));
+    if (calendarLimited) notices.push(calendarName + ' coverage is partial. Showing ' + limit + ' of ' + events.length + ' events.');
+    if (!events.length) notices.push(schedule.status ?? calendarName + ' has no events ' + (morning ? 'today.' : period ? 'in this period.' : 'tomorrow.'));
   }
   if (mail) {
     const labels = [
@@ -252,9 +257,10 @@ export async function makeDailyPlan({ store, calendar, coordinationAdapter, loca
       && (!record.adminLink || record.adminLink.cutoff > at))
     .sort((a, b) => a.nextAt.localeCompare(b.nextAt));
   const obligations = (state.obligations ?? []).filter(record => record.status === 'active' && record.due <= today).sort(byDue);
+  const heading = schedule.name === 'Calendar' ? 'Calendar' : 'Primary ' + schedule.name;
   const calendarSection = schedule.events
-    ? planSection('Primary Google Calendar', schedule.events, 6, event => eventLine({ ...event, title: compact(event.title) }), 'No events found for ' + dayLabel + '.')
-    : 'Primary Google Calendar · Unavailable. ' + schedule.status;
+    ? planSection(heading, schedule.events, 6, event => eventLine({ ...event, title: compact(event.title) }), 'No events found for ' + dayLabel + '.')
+    : heading + ' · Unavailable. ' + schedule.status;
   // Read the scoped source after Calendar so a slow Calendar request can't retain a now-revoked result.
   const interview = local
     ? formatCoordinationSchedule(await readCoordinationSchedule({ store, adapter: coordinationAdapter, now, date: today }))

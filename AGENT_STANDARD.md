@@ -42,6 +42,9 @@ Load only the skills needed for the current request. The runtime remains respons
 - Support private Telegram and WhatsApp Personal Agent adapters. The owner may enable Telegram, WhatsApp, both, or neither.
 - Authenticate the owner before interpretation and reject group, public, replayed, or untrusted messages at the channel boundary.
 - Keep credentials isolated by agent and channel in an approved secret store. Never put tokens or keys in configuration or repository files.
+- For new messaging integrations or approved setup changes, use `npm run telegram:setup` and `npm run whatsapp:setup`. Collect credentials through a hidden local prompt and save them in the agent's own Keychain namespace on macOS. Prefer a fresh, short-lived code from an authenticated private conversation to manual owner IDs where verified pairing is supported. Bind the verified owner and credential together, preserve existing links, and keep setup codes out of ordinary request processing.
+- Use `npm run telegram:start`, `npm run telegram:stop`, `npm run whatsapp:start`, and `npm run whatsapp:stop` for individual channels. `npm run channels:start` starts all linked channels, and `npm run channels:stop` stops all of that agent’s background channels. Background start returns the terminal after local startup. Keep a foreground troubleshooting command.
+- Make repeated starts safe and recover stale runtime records without signaling unverified processes. Stop only the selected background channels owned by the agent. Keep foreground sessions and other agents independent. Run one scheduler for the agent when both channels are active.
 - Route both channels through the same agent-local domain boundary while keeping transport cursors, idempotency keys, pending confirmations, and replies namespaced by channel and sender.
 - Reply only through the channel that received the request unless the owner explicitly configured a scheduled notification for additional channels.
 - Running two channels must not duplicate a domain mutation or scheduled occurrence.
@@ -61,6 +64,6 @@ An agent is ready only when synthetic tests or equivalent checks demonstrate:
 2. Supported domain actions work and general domain questions produce non-mutating answers.
 3. Personalized claims use bounded, fresh authoritative context and clearly separate facts from suggestions.
 4. The provider boundary accepts validated structured results, handles provider failure safely, and does not expose credentials.
-5. Telegram and WhatsApp enforce owner access, independent replay protection, origin-channel replies, and dual-channel idempotency.
+5. Telegram and WhatsApp enforce owner access, independent replay protection, origin-channel replies, and dual-channel idempotency. Verify private setup, preservation of existing links, and background start and stop with isolated fixtures.
 6. Destructive actions require confirmation and failures never produce a false success message.
 7. Tests use synthetic data and do not read another agent's memory namespace.

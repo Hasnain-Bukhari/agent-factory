@@ -1,5 +1,6 @@
 import { briefingKinds, briefingOccurrenceKey, briefingSchedules, briefingWeekdays, readBriefingSources, renderBriefing } from './briefing.mjs';
 import { prepareLink, refreshPreparationLink } from './calendar-scheduling.mjs';
+import { calendarRevision, calendarSelection, resolveCalendar } from './calendar-selection.mjs';
 import { collectEmailAlerts, emailAlertCurrent, emailAlertFailure } from './email-assistant.mjs';
 import { advanceResearch, researchCutoff } from './research.mjs';
 import { matchesWorkflowDestination } from './routines.mjs';
@@ -40,7 +41,8 @@ function briefingScheduleMatches(settings, job) {
 
 function briefingCurrent(state, job, at) {
   const kind = job.briefingKind ?? 'morning';
-  return briefingScheduleMatches(state.settings, job) && briefingDue(kind, briefingSchedules(state.settings)[kind], job.subject, at);
+  return (job.calendarRevision ?? null) === calendarRevision(state.settings)
+    && briefingScheduleMatches(state.settings, job) && briefingDue(kind, briefingSchedules(state.settings)[kind], job.subject, at);
 }
 
 export function createScheduler({ store, calendar, gmail, research, send, clock = () => new Date() }) {
@@ -57,6 +59,7 @@ export function createScheduler({ store, calendar, gmail, research, send, clock 
   let nextEmailAttempt;
   const checkedTracks = new Map();
   let researching = false;
+  let preparationRevision;
 
   async function recover() {
     const at = now();
@@ -74,11 +77,16 @@ export function createScheduler({ store, calendar, gmail, research, send, clock 
 
   async function refreshPreparation(at) {
     const snapshot = await store.read();
-    if (!available(snapshot.settings.destination)) return new Map();
+    const provider = calendarSelection(snapshot.settings);
+    if (provider === 'none' || !available(snapshot.settings.destination)) return new Map();
+    const revision = calendarRevision(snapshot.settings);
+    if (preparationRevision !== revision) prepChecks.clear();
+    preparationRevision = revision;
     const retrying = new Map(Object.values(snapshot.deliveries).filter(job => job.eventLink && job.status === 'retry')
       .map(job => [job.subject, job.retryAt]));
-    const pending = snapshot.reminders.filter(record => record.eventLink && (record.status === 'pending'
-      || record.status === 'fired' && retrying.has(record.id)));
+    const pending = snapshot.reminders.filter(record => record.eventLink
+      && (record.eventLink.connection.startsWith('outlook:') ? 'outlook' : 'google') === provider
+      && (record.status === 'pending' || record.status === 'fired' && retrying.has(record.id)));
     const activeIds = new Set(pending.map(record => record.id));
     for (const key of prepChecks.keys()) if (!activeIds.has(key)) prepChecks.delete(key);
     const last = record => prepChecks.get(record.id);
@@ -89,11 +97,13 @@ export function createScheduler({ store, calendar, gmail, research, send, clock 
       .slice(0, 5);
     if (!selected.length) return new Map();
 
+    const source = await resolveCalendar(calendar);
+    if ((source?.revision ?? null) !== revision) return new Map();
     const lookups = new Map();
     for (const record of selected) {
       const link = record.eventLink;
       const key = link.connection + ':' + link.id;
-      if (!lookups.has(key)) lookups.set(key, Promise.resolve().then(() => calendar.get(link.id, link.connection)).catch(() => null));
+      if (!lookups.has(key)) lookups.set(key, Promise.resolve().then(() => source.get(link.id, link.connection)).catch(() => null));
     }
     const ready = new Map();
     const results = await Promise.all(selected.map(async record => {
@@ -110,13 +120,14 @@ export function createScheduler({ store, calendar, gmail, research, send, clock 
     }));
     const checkedAt = now();
     await store.change(state => {
+      if (calendarRevision(state.settings) !== revision) return;
       for (const { record, link } of results) {
         const current = state.reminders.find(item => item.id === record.id);
         if (link === undefined || current?.updatedAt !== record.updatedAt
           || current.status !== record.status || !sameLink(current.eventLink, record.eventLink)) continue;
         refreshPreparationLink(state, current, link, checkedAt);
         if (current.status !== 'cancelled' && current.nextAt <= checkedAt) {
-          ready.set(current.id, current.eventLink);
+          ready.set(current.id, { link: current.eventLink, revision });
           prepChecks.get(current.id).ready = true;
         }
       }
@@ -130,10 +141,14 @@ export function createScheduler({ store, calendar, gmail, research, send, clock 
 
   async function claimReminder(at, verifiedPreparation) {
     const snapshot = await store.read();
-    const due = record => record.status === 'pending' && record.nextAt <= at
-      && (!record.eventLink || sameLink(record.eventLink, verifiedPreparation.get(record.id)));
+    const verified = (state, id, link) => {
+      const observed = verifiedPreparation.get(id);
+      return observed?.revision === calendarRevision(state.settings) && sameLink(link, observed.link);
+    };
+    const due = (state, record) => record.status === 'pending' && record.nextAt <= at
+      && (!record.eventLink || verified(state, record.id, record.eventLink));
     if (!snapshot.reminders.some(record => record.status === 'pending' && record.adminLink?.cutoff <= at)
-      && !(available(snapshot.settings.destination) && snapshot.reminders.some(due))
+      && !(available(snapshot.settings.destination) && snapshot.reminders.some(record => due(snapshot, record)))
       && !Object.values(snapshot.deliveries).some(job => terminal.has(job.status) && job.createdAt < plusSeconds(at, -31 * 86400)
         || job.status === 'retry' && !job.emailLink && !['research', 'watch'].includes(job.kind))) return null;
     return store.change(state => {
@@ -157,15 +172,18 @@ export function createScheduler({ store, calendar, gmail, research, send, clock 
             && sameRecipient(job.recipient, recipient)) job.briefingOutcome = 'expired';
           finish(state, job, 'skipped', at);
         } else if (job.retryAt <= at && available(recipient)) {
-          if (job.eventLink && !sameLink(job.eventLink, verifiedPreparation.get(job.subject))) continue;
+          if (job.eventLink && !verified(state, job.subject, job.eventLink)) continue;
           job.status = 'sending';
           job.attempts++;
-          if (job.eventLink) job.text = prepText(record);
+          if (job.eventLink) {
+            job.calendarRevision = calendarRevision(state.settings);
+            job.text = prepText(record);
+          }
           return job;
         }
       }
       if (!available(recipient)) return null;
-      const record = state.reminders.filter(due)
+      const record = state.reminders.filter(record => due(state, record))
         .sort((a, b) => a.nextAt.localeCompare(b.nextAt))[0];
       if (!record) return null;
       const key = 'reminder:' + record.id + ':' + record.nextAt;
@@ -175,7 +193,7 @@ export function createScheduler({ store, calendar, gmail, research, send, clock 
       record.updatedAt = at;
       if (Object.hasOwn(state.deliveries, key)) return null;
       const job = stamp(recipient, key, 'reminder', record.id, record.eventLink ? prepText(record) : reminderText(record), at);
-      if (record.eventLink) job.eventLink = record.eventLink;
+      if (record.eventLink) Object.assign(job, { eventLink: record.eventLink, calendarRevision: calendarRevision(state.settings) });
       if (record.adminLink) job.adminLink = record.adminLink;
       state.deliveries[key] = job;
       return job;
@@ -197,6 +215,7 @@ export function createScheduler({ store, calendar, gmail, research, send, clock 
       const checkedAt = now();
       const current = briefingSchedules(state.settings)[kind];
       if (Object.hasOwn(state.deliveries, key) || !sameRecipient(state.settings.destination, destination)
+        || (sources.schedule?.revision ?? null) !== calendarRevision(state.settings)
         || !briefingEnabled(current, destination) || current.time !== schedule.time || current.revision !== schedule.revision
         || !briefingDue(kind, current, date, checkedAt)) return null;
       const { fingerprint, content, retryable } = renderBriefing(state, checkedAt, kind, sources);
@@ -205,7 +224,8 @@ export function createScheduler({ store, calendar, gmail, research, send, clock 
         return null;
       }
       const job = stamp(destination, key, 'briefing', date, content, checkedAt);
-      Object.assign(job, { fingerprint, briefingKind: kind, briefingTime: schedule.time, briefingRevision: schedule.revision });
+      Object.assign(job, { fingerprint, briefingKind: kind, briefingTime: schedule.time, briefingRevision: schedule.revision,
+        calendarRevision: calendarRevision(state.settings) });
       state.deliveries[key] = job;
       const prior = state.deliveries[briefingOccurrenceKey(kind, shiftDay(date, kind === 'weekly' ? -7 : -1))];
       const previouslyCovered = prior && (['sent', 'uncertain'].includes(prior.status)
@@ -416,22 +436,38 @@ export function createScheduler({ store, calendar, gmail, research, send, clock 
 
   async function deliver(job) {
     const connection = job.emailLink ? await gmail.connection().catch(() => null) : null;
+    const calendarConnection = job.eventLink ? await resolveCalendar(calendar).then(source => source.connection()).catch(() => null) : null;
     const snapshot = await store.read();
     const record = job.kind === 'reminder' && snapshot.reminders.find(item => item.id === job.subject);
+    const calendarCurrent = !job.eventLink || (calendarConnection === job.eventLink.connection
+      && calendarRevision(snapshot.settings) === (job.calendarRevision ?? null));
     const reminderCurrent = job.kind !== 'reminder' || (record && record.updatedAt === job.createdAt
       && record.status === (record.repeat ? 'pending' : 'fired')
       && (!record.task || snapshot.tasks.some(task => task.id === record.task && task.status === 'pending'))
       && (!job.adminLink || sameLink(job.adminLink, record.adminLink) && job.adminLink.cutoff > now())
       && (!job.eventLink || sameLink(job.eventLink, record.eventLink) && job.eventLink.startsAt > now()));
     const emailCurrent = !job.emailLink || connection === job.emailLink.connection && emailAlertCurrent(snapshot, job, now());
-    if (snapshot.deliveries[job.key]?.status !== 'sending' || !reminderCurrent || !emailCurrent
+    if (snapshot.deliveries[job.key]?.status !== 'sending' || !reminderCurrent || !emailCurrent || !calendarCurrent
       || !sameRecipient(snapshot.settings.destination, job.recipient)
       || (job.kind === 'briefing' && !briefingCurrent(snapshot, job, now()))
       || (job.kind === 'research' && !researchCurrent(snapshot, job, now()))
       || (job.kind === 'watch' && (!watchCurrent(snapshot, job, now()) || job.watchFreshUntil <= now()))) {
       await store.change(state => {
         const current = state.deliveries[job.key];
-        if (current?.status === 'sending') finish(state, current, 'skipped', now());
+        if (current?.status !== 'sending') return;
+        const reminder = state.reminders.find(item => item.id === job.subject);
+        if (!calendarCurrent && reminder?.status === 'fired' && reminder.updatedAt === job.createdAt && sameLink(job.eventLink, reminder.eventLink)) {
+          // No submission was made. Keep the same occurrence pending for its approved connection.
+          if (job.attempts === 1) {
+            reminder.status = 'pending';
+            delete state.deliveries[job.key];
+          } else {
+            current.status = 'retry';
+            current.attempts--;
+          }
+          return;
+        }
+        finish(state, current, 'skipped', now());
       });
       return;
     }

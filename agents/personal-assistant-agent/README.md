@@ -2,7 +2,7 @@
 
 A personal assistant that runs on your Mac for a single owner. It manages tasks, notes, reminders, administrative deadlines and trips. Ask for a daily plan, get morning, evening or weekly briefings, or research a public topic and watch a supported listing for changes.
 
-Start in local chat. Optional connections add your primary Google Calendar, Gmail and private messaging through Telegram or WhatsApp Personal Agent. An approved Interview Preparation handoff adds planned minutes to the local daily plan and can support precise Calendar conflict checks. Practice delegation in the standalone CLI saves local drafts.
+Start in local chat. You can use one primary calendar from Google or Outlook, or work with local planning alone. Gmail and private messaging through Telegram or WhatsApp Personal Agent are optional. An approved Interview Preparation handoff adds planned minutes to the local daily plan and can support precise Calendar conflict checks. Practice delegation in the standalone CLI saves local drafts.
 
 ## Start on your Mac
 
@@ -35,18 +35,29 @@ Times use Asia/Bangkok. A date-only task is due through the end of that day. A r
 
 Use a dedicated bot or Personal Agent for this assistant. You can configure either channel or both.
 
-1. For Telegram, create a bot through BotFather, start a private conversation with it, and identify your numeric Telegram user ID. Run `npm run telegram:setup -- --owner-id YOUR_ID` and enter the credential only in the hidden macOS Keychain prompt. [Telegram bot setup](https://core.telegram.org/bots/features#botfather)
-2. For WhatsApp, use your enabled WhatsApp Personal Agent account and the creator ID issued for it. Run `npm run whatsapp:setup -- --owner-id user:YOUR_ID` and use the hidden Keychain prompt. [Repository WhatsApp setup convention](../knowledge-agent/README.md#whatsapp-personal-agent-setup)
-3. Run `npm run serve` to listen on the configured channels. Add `-- --channel telegram` to run only Telegram, or use whatsapp for WhatsApp only. Keep the process running while you want delivery. Stop with `Ctrl+C` and restart with the same command.
-4. In the private channel where you want scheduled messages, say “Send my scheduled notifications here” and confirm it. This sets one destination across the agent. Replies to your requests still go back to the originating channel. Say “Turn off scheduled notifications” to stop scheduled delivery. Say “Turn off my morning briefing” to keep other reminders active.
+1. For Telegram, create a dedicated bot through BotFather. Run `npm run telegram:setup` and paste its bot token into the hidden terminal prompt. [Telegram bot setup](https://core.telegram.org/bots/features#botfather)
+2. For WhatsApp, run `npm run whatsapp:setup` and paste the Personal Agent API key from the assistant's WhatsApp chat info into the hidden terminal prompt. [WhatsApp Agent Platform developer manual](https://www.whatsapp.com/developer/WhatsApp-Agent-Platform-Developer-Manual.pdf)
+3. Within two minutes, send the displayed code as a new message in that bot's or agent's private chat. The assistant saves the verified owner and credential together in macOS Keychain. Setup reuses a previously saved link.
+4. Start your preferred channel or both in the background using the commands below.
+5. In the private channel where you want scheduled messages, say “Send my scheduled notifications here” and confirm it. This sets one destination across the agent. Replies to your requests still go back to the originating channel. Say “Turn off scheduled notifications” to stop scheduled delivery. Say “Turn off my morning briefing” to keep other reminders active.
 
 Telegram and WhatsApp accept and send private text. The assistant ignores voice notes, audio, images, documents and their captions. Type your request as a separate message. Open Gmail directly to view email attachments.
+
+| Channels | Start in the background | Stop |
+| --- | --- | --- |
+| WhatsApp | `npm run whatsapp:start` | `npm run whatsapp:stop` |
+| Telegram | `npm run telegram:start` | `npm run telegram:stop` |
+| All linked channels | `npm run channels:start` | `npm run channels:stop` |
+
+The start commands return you to the terminal. Channels share one worker and scheduler, and starting a channel twice keeps one listener. Stopping a channel stops it from accepting new work. Requests and notifications already in progress can finish. The worker exits after the last channel drains. Background channels run while your Mac is awake and need to be started again after a reboot.
+
+For troubleshooting, stop the background channels and run `npm run serve` in the terminal. Add `-- --channel whatsapp` or `-- --channel telegram` for one channel. Press `Ctrl+C` to stop the foreground service. Background startup and connection messages are written to `memory/.channels/worker.log` with the default memory location.
 
 Reminders use the same scheduler for both channels. If your Mac sleeps or the process stops, the next run catches up pending reminders. Recurring reminders collapse multiple missed occurrences to one alert and keep their original cadence. If a send was interrupted after it may have reached the provider, the assistant records an uncertain outcome and avoids an automatic resend. Run `npm run status` to inspect recent delivery outcomes.
 
 ## Get personal briefings
 
-- “Give me today’s briefing” shows today's primary Google Calendar, priorities, near-term deadlines and reminders.
+- “Give me today’s briefing” shows today's selected calendar, priorities, near-term deadlines and reminders.
 - “Give me my evening briefing” shows pending work, tasks completed today and tomorrow's calendar, deadlines, preparation tasks and reminders. With Gmail connected, it includes bounded counts of important inbox threads, inbox threads with no later sent reply, and expected replies due for follow-up. Use the email briefing for individual threads.
 - “Give me my weekly briefing” shows task deadlines, administrative deadlines and renewals over the next seven Bangkok dates, including today, plus overdue work. Administrative document reference labels stay in individual obligation views.
 
@@ -58,7 +69,7 @@ Each briefing can catch up for up to four hours on its scheduled Bangkok date. T
 
 ## See today's daily plan
 
-Ask “Show my daily plan” in local chat or either private messaging channel. The plan shows today's primary Google Calendar, pending tasks due through today, undated high-priority tasks, pending reminders through today, administrative deadlines due or overdue, and active trips or dated itinerary items for the Bangkok date. Each section reports empty results, limits or unavailable reads. A separate task suggestion carries no scheduled time.
+Ask “Show my daily plan” in local chat or either private messaging channel. The plan shows today's selected calendar, pending tasks due through today, undated high-priority tasks, pending reminders through today, administrative deadlines due or overdue, and active trips or dated itinerary items for the Bangkok date. Each section reports empty results, limits or unavailable reads. A separate task suggestion carries no scheduled time.
 
 Local chat also shows the approved Interview Preparation schedule for today when the snapshot is current, including the source, capture time and reference. A current handoff can report zero planned minutes. The local plan points to the conflict check for separately approved time blocks. Messaging directs you to local chat for this source. The plan is on demand and read-only.
 
@@ -84,11 +95,17 @@ In local chat, ask “Show weekly briefing suggestions.” If your active briefi
 
 Each weekly occurrence has a persistent claim for its scheduled Bangkok date. The assistant makes up to three attempts per occurrence when the provider explicitly allows retry, within the original four-hour window and the same Bangkok date. Inspection shows a pending retry, rejection, or uncertain delivery. An uncertain occurrence stays claimed across restart and the assistant skips an automatic resend. Empty and unchanged briefings are skipped. The scheduler retains terminal claims for about one month.
 
+## Choose a calendar
+
+Run `npm run calendar:use -- google`, `npm run calendar:use -- outlook`, or `npm run calendar:use -- none`. Existing installations default to Google and retain their connection. Check the current choice with `npm run status`. Calendar answers, conflict checks, briefings and preparation reminders use the selected provider's primary calendar. With `none`, tasks, local planning and standalone reminders remain available. Calendar availability is unknown.
+
+Switching invalidates unconfirmed calendar previews. Previously saved event-linked reminders wait until their original connection is selected. Unresolved writes retain their original provider and account. Use a fresh confirmation to review one after switching back. Copy the full event reference from a current listing, including its provider and connection stamp. Relist an event if you have a reference from an older listing without a stamp.
+
 ## Connect Google Calendar
 
 1. Enable Google Calendar API in a Google Cloud project, configure OAuth consent and download the JSON for a **Desktop app** OAuth client. Keep the file outside this repository. If the project is in testing mode, add your account as a test user. [Google OAuth client setup](https://developers.google.com/identity/protocols/oauth2/native-app)
 2. Run `npm run calendar:connect -- --client` followed by the quoted path to that file. Sign in and approve Calendar access in the browser. The assistant saves the connection in macOS Keychain.
-3. Ask “What’s on my calendar tomorrow?” to check the connection.
+3. Select Google, then ask “What’s on my calendar tomorrow?” to check the connection.
 
 Calendar reads, conflicts and suitable-time suggestions use your primary Google Calendar. The daily plan reports when Calendar is unavailable, and Interview Preparation conflict checks report incomplete coverage in that case. Try “Find a 45-minute slot Friday between 10 AM and 3 PM.” Date-only slot searches default to 9 AM–6 PM in Bangkok. Schedule views include Google's recurring occurrences and show references for disambiguation.
 
@@ -97,6 +114,26 @@ Try “Move Friday’s design review to 3 PM,” “Create a weekly review for f
 Try “Remind me an hour before Friday’s review.” An approved reminder follows one event or occurrence using the existing notification destination. Before sending, the assistant verifies the event and suppresses reminders when it cannot verify the current event or when the event has already started. For an all-day event, the lead time is measured from midnight in Bangkok. Changing the lead time requires cancelling the reminder and setting it again.
 
 If a write is interrupted, ask to retry its `cal-` reference from the original conversation. You can find unresolved references in `npm run status`. The assistant checks Google for the earlier result and requires current approval before it can write again. Connecting a new Google account or issuing new consent credentials invalidates pending Calendar approvals and prevents old links from acting on the new connection. Recreate affected preparation reminders after checking the connection.
+
+## Connect Outlook Calendar
+
+1. Register a Microsoft Entra **Mobile and desktop applications** public client for the account types you intend to use. Register `http://localhost/oauth` and grant the delegated Microsoft Graph `Calendars.ReadWrite` permission. The desktop flow requests offline access and uses PKCE without an application secret. Work or school accounts are subject to their tenant's consent rules. [Microsoft desktop app registration](https://learn.microsoft.com/en-us/entra/identity-platform/scenario-desktop-app-registration) · [Redirect URI rules](https://learn.microsoft.com/en-us/entra/identity-platform/reply-url)
+2. Run `npm run calendar:outlook-connect -- --client-id YOUR_APPLICATION_ID`. For a specific Entra tenant, append `--tenant TENANT_ID`. Sign in and consent in the browser. Outlook and Google grants use separate macOS Keychain entries.
+3. Run `npm run calendar:use -- outlook`, then ask “What’s on my calendar tomorrow?” or “Find a 45-minute slot Friday between 10 AM and 3 PM.”
+
+Outlook supports reads, conflicts, availability, linked preparation reminders, and approved creation of personal timed events and bounded daily, weekly and monthly series. Choose the 28th or earlier for monthly recurrence. An all-day event from another timezone may appear as a timed interval in Bangkok so that conflict checks preserve its actual boundaries. Ask to verify an interrupted creation from its `cal-` reference. The assistant looks up the saved creation marker and keeps unverified submissions claimed.
+
+Move or cancel an Outlook event in Outlook. The assistant refreshes linked reminders from that source. Assistant-side edits and cancellations remain gated until an approved live test calendar proves stale writes are rejected. [Microsoft Graph event creation](https://learn.microsoft.com/en-us/graph/api/calendar-post-events?view=graph-rest-1.0) · [Update event](https://learn.microsoft.com/en-us/graph/api/event-update?view=graph-rest-1.0) · [Delete event](https://learn.microsoft.com/en-us/graph/api/event-delete?view=graph-rest-1.0)
+
+### Check an Outlook test calendar and your WhatsApp link
+
+Use a dedicated, unshared Outlook calendar and supply its exact, unique name. For first-time consent, use a Microsoft Entra **Mobile and desktop applications** public client registered with `http://localhost/oauth` and delegated `Calendars.ReadBasic`. Supply its application ID. The setup check opens Microsoft sign-in when the separate test grant is missing or expired. Once saved, the application ID may be omitted on later runs. [Desktop app registration](https://learn.microsoft.com/en-us/entra/identity-platform/scenario-desktop-app-registration) · [Microsoft Graph calendar permissions](https://learn.microsoft.com/en-us/graph/api/user-list-calendars?view=graph-rest-1.0)
+
+```sh
+npm run setup:outlook-test -- --calendar "Personal Assistant Test" --client-id YOUR_APPLICATION_ID
+```
+
+The output reports whether this assistant's WhatsApp link is configured and gives the existing linking command if it is missing. Once Outlook verifies the selected calendar is non-default and unshared, the check reports the number of events returned for the next seven Bangkok dates. The check uses calendar metadata and that calendar's event times. The production calendar selection, assistant state, and bot process remain untouched. The WhatsApp result checks local configuration. Delivery requires a separate live exchange.
 
 ## Connect Gmail
 
@@ -191,7 +228,7 @@ Hand off Interview Preparation schedule blocks {"version":2,"source":"interview-
 
 Supply up to 16 blocks in time order within one Bangkok date. Each block contains only `start` and `end` in 24-hour `HH:mm` format. Blocks can touch at their endpoints and must have positive duration and no overlaps. Use `24:00` only for an end at the following midnight. Block durations must add up to `plannedMinutes`. Use an empty array only when there are zero planned minutes. The handoff limit is 1,024 UTF-8 bytes. The freshness and date limits above still apply. The assistant keeps the latest exact handoff separately from the planned-minutes handoff. Revoking schedule access removes both approvals and both handoffs.
 
-Ask “Check Interview Preparation conflicts” to check today, or append a date such as “on 2027-02-01.” The check reads the primary Google Calendar with its existing consent and reports overlaps with busy timed or all-day events. Events that touch a block only at its start or end are excluded. A missing, stale, unapproved or unavailable source produces an incomplete result. The check is read-only, and the exact times and results stay in local chat.
+Ask “Check Interview Preparation conflicts” to check today, or append a date such as “on 2027-02-01.” The check reads the selected primary calendar and reports overlaps with busy timed or all-day events. Events that touch a block only at its start or end are excluded. A missing, stale, unapproved or unavailable source produces an incomplete result. The check is read-only, and the exact times and results stay in local chat.
 
 For an approved synthetic adapter, a conflict check sends a version 2 request with the same metadata, `fields` set to `["date","plannedMinutes","blocks"]`, and the requested Bangkok `date`. The matching version 2 receipt is limited to 1,536 UTF-8 bytes. `complete` carries the exact handoff shape above. `partial` and `unavailable` carry a null snapshot. The two-second read deadline still applies. Planned-minutes reads continue to use version 1.
 
@@ -207,7 +244,7 @@ An integration must supply the Interview Preparation agent's verified public HTT
 
 Use requests such as “List my overdue tasks,” “Find my notes about the atlas,” “Show my pending reminders,” or “Archive the atlas note.” Use the returned record ID when two titles are alike. Only explicitly stated notes and preferences are saved as confirmed information. The interpreter receives a small set of matching records and recent conversational references.
 
-Use Google Calendar and Gmail to inspect full source records. Use the assistant to edit local records and confirm deletions. Keep credentials, sensitive identifiers and document contents out of messages or notes.
+Use your selected calendar app or Gmail to inspect full source records. Use the assistant to edit local records and confirm deletions. Keep credentials, sensitive identifiers and document contents out of messages or notes.
 
 ## How the assistant runs
 
@@ -226,6 +263,7 @@ Run `npm test` in this directory for tests with synthetic records and simulated 
 Live acceptance is tracked separately.
 
 - **Google Calendar** · Complete primary Calendar consent and verify approved event operations. Check the daily plan and compare exact conflicts against an approved Interview Preparation handoff.
+- **Outlook Calendar** · Complete separate Microsoft consent and verify primary calendar reads, an approved test creation, and a private reminder after an external event move. Outlook edits and cancellations remain gated.
 - **Gmail** · Complete separate consent, verify mailbox reads and an approved test reply, and check the configured private alert delivery.
 - **Private messaging** · Verify a private Telegram exchange and receipt of scheduled reminders and briefings. WhatsApp Personal Agent is optional and remains unverified live.
 - **Interview Preparation** · Copy the schedule through the owner handoff in local chat. Live schedule reads and practice delegation require verified, agent-owned public interfaces and separate owner approval. A live delegation test also needs a verified submission receipt and a correlated read-only outcome.

@@ -7,7 +7,7 @@ Use reminder.create with a Bangkok wall-clock date and time. If the user provide
 
 For a reminder before a task deadline, pass the task ID or exact title, the number of advance days, and null for when if a default time is fine. An advance reminder follows the task's deadline when it changes or a recurring task rolls over. A linked reminder also accepts an explicit when with null advance_days. Use reminder.move with snooze true to delay one occurrence, including a one-time alert that just fired. When the owner says to snooze the latest alert, use the ID from recentNotification. Ask which reminder if the target is ambiguous. Use delivery.here only when the owner asks to receive scheduled notifications in this conversation. Use delivery.off to turn off scheduled notifications while retaining saved schedules.
 
-Use the calendar skill for preparation tied to one Google Calendar event or occurrence. Its reminder follows the event start. For a different lead time, cancel that reminder and request a new one.
+Use the calendar skill for preparation tied to one event or occurrence in the selected calendar. Its reminder follows the verified event start. For a different lead time, cancel that reminder and request a new one.
 
 Use the administration skill to set or change the lead time of a reminder linked to a tracked obligation. Use reminder.cancel and its approval for a request to stop just the linked reminder.
 
