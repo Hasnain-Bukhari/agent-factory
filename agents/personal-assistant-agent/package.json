@@ -1,0 +1,18 @@
+{
+  "name": "personal-assistant-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "init": "node personal-assistant.mjs init",
+    "chat": "node personal-assistant.mjs chat",
+    "serve": "node personal-assistant.mjs serve",
+    "status": "node personal-assistant.mjs status",
+    "gmail:connect": "node personal-assistant.mjs gmail-connect",
+    "calendar:connect": "node personal-assistant.mjs calendar-connect",
+    "telegram:setup": "node personal-assistant.mjs telegram-setup",
+    "whatsapp:setup": "node personal-assistant.mjs whatsapp-setup",
+    "test": "node --test"
+  }
+}
