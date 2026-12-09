@@ -84,6 +84,8 @@ The planner now selects checklist actions separately from task and trip preparat
 
 Validated with isolated Codex conversations, three fresh CLI processes sharing a fixture store, all 162 tests and 12 skill frontmatters. Synthetic Telegram and WhatsApp transports verified reply formatting and Telegram's **View checklist** and **Undo** buttons. Live message delivery was outside checklist validation.
 
+Task and checklist deletion now share target resolution and the existing same-conversation approval. A saved checklist wins when explicitly requested, even when an ordinary task shares its title. Ambiguous requests present numbered choices. Legacy task-tree previews include subtasks, confirmed task deletion stops linked reminders, and deleted records remain recoverable.
+
 ### 3. Reminders and notifications
 
 - **Purpose** · Deliver timely prompts for personal obligations.

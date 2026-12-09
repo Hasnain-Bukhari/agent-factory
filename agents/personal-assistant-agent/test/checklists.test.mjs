@@ -28,7 +28,7 @@ async function scenario(t) {
       const command = commands.get(input.ownerRequest);
       assert.ok(command, input.ownerRequest);
       return { skills: [...new Set(command.map(({ op }) => ({
-        travel: 'travel', task: 'tasks', checklist: 'checklists', note: 'memory'
+        travel: 'travel', task: 'tasks', record: 'tasks', checklist: 'checklists', note: 'memory'
       })[op.split('.')[0]]))], query: null };
     },
     plan(skills, guide, input) {
@@ -45,6 +45,64 @@ async function scenario(t) {
       return this.agent().reply(message, origin);
     } };
 }
+
+const remove = (target, kind = 'either', descendants = false) => ({
+  op: 'record.delete', target, kind, descendants, parent: null
+});
+
+test('task and checklist deletion resolves a shared title without cancelling the wrong record', async t => {
+  const s = await scenario(t);
+  const title = 'Cedar Ridge Packing Checklist';
+  await s.reply('Create separate records', [task(title), task('Paper tickets', title), make([title], 'standalone')]);
+  const before = await s.store.read();
+  const choice = await s.reply('Delete the record', remove(title), whatsapp);
+  assert.match(choice, /1\. Checklist · Standalone.*\n2\. Task · Cedar Ridge/u);
+  const preview = await s.reply('1', null, whatsapp);
+  assert.match(preview, /Remove checklist · Standalone/);
+  assert.equal((await s.store.read()).checklists[0].status, 'active');
+  assert.match(await s.reply(code(preview), null, telegram), /no matching active confirmation/);
+  assert.match(await s.reply(code(preview), null, whatsapp), /Removed checklist/);
+  const after = await s.store.read();
+  assert.equal(after.checklists[0].status, 'removed');
+  assert.deepEqual(after.tasks, before.tasks);
+  assert.match(await s.reply('Delete that named checklist again', remove(title, 'checklist'), whatsapp), /already deleted/);
+
+  const taskPreview = await s.reply('Delete only the task', remove(title, 'task'), whatsapp);
+  assert.match(taskPreview, /Remove task · Cedar Ridge/);
+  await s.reply(code(taskPreview), null, whatsapp);
+  assert.equal((await s.store.read()).tasks[0].status, 'removed');
+  assert.equal((await s.store.read()).tasks[1].status, 'pending');
+  assert.doesNotMatch(await s.reply('List my tasks', { op: 'task.list', query: null, status: 'all' }), /Cedar Ridge Packing Checklist/);
+  assert.match(await s.reply('List my deleted tasks', { op: 'task.list', query: null, status: 'removed' }), /Cedar Ridge Packing Checklist/);
+  assert.match(await s.reply('Restore the old task', { op: 'task.restore', id: title }), /Restored task/);
+  assert.equal((await s.store.read()).tasks[0].id, before.tasks[0].id);
+});
+
+test('legacy checklist deletion covers its task tree, rechecks membership, and supports undo', async t => {
+  const s = await scenario(t);
+  await s.reply('Create legacy tree', [task('Legacy packing'), task('Tickets', 'Legacy packing'), task('Print them', 'Tickets'), task('Pay bill')]);
+  const before = await s.store.read();
+  const [root, tickets, print, bill] = before.tasks;
+  const fixtureReminder = { id: 'rem-deletion-fixture', title: 'Print tickets', task: print.id, status: 'pending',
+    nextAt: '2027-02-02T02:00:00Z' };
+  await s.store.change(state => state.reminders.push(fixtureReminder));
+  const stale = await s.reply('Delete legacy packing', remove(root.title, 'checklist'));
+  assert.match(stale, /Remove legacy checklist[\s\S]*2 subtasks/);
+  await s.reply('Add a child separately', task('Find boarding pass', root.title), whatsapp);
+  assert.match(await s.reply(code(stale)), /changed after the preview/);
+  assert.ok((await s.store.read()).tasks.every(record => record.status === 'pending'));
+  const fresh = await s.reply('Delete legacy packing', remove(root.title, 'checklist'));
+  assert.match(fresh, /3 subtasks[\s\S]*1 linked reminder/);
+  assert.match(await s.reply(code(fresh)), /Removed legacy checklist/);
+  const removed = await s.store.read();
+  assert.ok(removed.tasks.filter(record => record.id !== bill.id).every(record => record.status === 'removed'));
+  assert.deepEqual(removed.tasks.find(record => record.id === bill.id), bill);
+  assert.equal(removed.tasks.find(record => record.id === tickets.id).parent, root.id);
+  assert.equal(removed.reminders[0].status, 'cancelled');
+  assert.match(await s.reply('Undo the delete', { op: 'checklist.undo' }), /Undid the last task change/);
+  assert.ok((await s.store.read()).tasks.every(record => record.status === 'pending'));
+  assert.deepEqual((await s.store.read()).reminders[0], fixtureReminder);
+});
 
 test('three named lists share a trip and short follow-ups persist with stable items and progress', async t => {
   const s = await scenario(t);

@@ -1,7 +1,8 @@
-import { containsSensitive, id, matchRecords } from './records.mjs';
+import { containsSensitive, id, matchRecords, visibleTasks } from './records.mjs';
 
 export const checklistRecords = state => state.checklists ?? [];
-export const checklistParents = state => [...state.trips ?? [], ...state.tasks, ...state.obligations ?? []];
+export const checklistParents = (state, includeRemoved = false) =>
+  [...state.trips ?? [], ...(includeRemoved ? state.tasks : visibleTasks(state)), ...state.obligations ?? []];
 export const checklistKey = value => value.normalize('NFKC').trim().toLowerCase()
   .replace(/[\p{Pd}_]+/gu, ' ').replace(/\s+/gu, ' ');
 export const checklistLabel = value => {
@@ -12,7 +13,7 @@ export const checklistLabel = value => {
   return title;
 };
 const pathName = (state, parent) => parent === null ? 'Standalone'
-  : checklistParents(state).find(record => record.id === parent)?.title ?? 'Missing activity [' + parent + ']';
+  : checklistParents(state, true).find(record => record.id === parent)?.title ?? 'Missing activity [' + parent + ']';
 export const checklistPath = (state, list) => pathName(state, list.parent) + ' → ' + list.title;
 export const parentLists = (state, parent) => checklistRecords(state).filter(list => list.parent === parent && list.status === 'active');
 
@@ -20,7 +21,7 @@ export function checklistItem(state, item) {
   if (!item.task) return item;
   const task = state.tasks.find(record => record.id === item.task);
   return { ...item, title: task?.title ?? 'Missing task [' + item.task + ']', done: task?.status === 'completed',
-    unavailable: !task || task.status === 'cancelled', due: task?.due };
+    removed: task?.status === 'removed', unavailable: !task || ['cancelled', 'removed'].includes(task.status), due: task?.due };
 }
 
 function progress(items) {
@@ -36,7 +37,7 @@ export const checklistItemLine = item => (item.unavailable ? '◻️ ' : item.do
 export function formatChecklist(state, list, overview = false) {
   const title = overview ? list.title : checklistPath(state, list);
   const heading = '📋 ' + title + ' — ' + checklistProgress(state, list) + (list.status === 'active' ? '' : ' · ' + list.status);
-  const rows = list.items.map(item => checklistItemLine(checklistItem(state, item)));
+  const rows = list.items.map(item => checklistItem(state, item)).filter(item => !item.removed).map(checklistItemLine);
   return [heading, ...(rows.length ? rows : ['Empty checklist.'])].join('\n');
 }
 
@@ -68,7 +69,7 @@ export function checklistContext(state, scope, at, query, full = false) {
   const currentParent = parents.find(record => record.id === focus?.parent);
   const currentList = lists.find(list => list.id === focus?.id && list.status === 'active');
   const active = currentList ? { ...forModel(currentList), items: currentList.items.map(item => checklistItem(state, item))
-    .filter(safe).slice(0, full ? 40 : 12).map(forModel) } : null;
+    .filter(item => !item.removed && safe(item)).slice(0, full ? 40 : 12).map(forModel) } : null;
   const context = { parent: currentParent ? forModel(currentParent) : null, checklist: active, standalone: focus?.parent === null };
   if (!full) return context;
   const candidates = [...new Set([...lists.filter(list => focus && list.parent === focus.parent && list.status === 'active').slice(0, 12),
@@ -76,7 +77,7 @@ export function checklistContext(state, scope, at, query, full = false) {
   return { ...context, parents: matchRecords(parents, query, 8).map(forModel), lists: candidates.map(list => ({
     ...forModel(list), parent: list.parent === null ? 'standalone' : parents.find(record => record.id === list.parent)?.title,
     status: list.status,
-    items: matchRecords(list.items.map(item => checklistItem(state, item)).filter(safe), query, 8).map(forModel)
+    items: matchRecords(list.items.map(item => checklistItem(state, item)).filter(item => !item.removed && safe(item)), query, 8).map(forModel)
   })) };
 }
 

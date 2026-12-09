@@ -1,5 +1,5 @@
 import { addPreparationChecklist, formatParentChecklists } from './checklist-data.mjs';
-import { administrationLabel, containsSensitive, id, matchRecords, resolveRecord, taskLine, writeTask } from './records.mjs';
+import { administrationLabel, containsSensitive, id, matchRecords, resolveRecord, taskLine, visibleTasks, writeTask } from './records.mjs';
 import { researchSpec } from './research.mjs';
 import { addHistory } from './storage.mjs';
 import { dateKey, instant, localTime } from './time.mjs';
@@ -49,7 +49,7 @@ const itemLine = item => `- ${kinds[item.kind]} · ${item.title}` + (item.start 
   + (item.reference ? ` · Reference label ${item.reference}` : '') + ` [${item.id}]`;
 
 function showTrip(state, trip, includeHistory = false) {
-  const tasks = state.tasks.filter(task => trip.links.includes(task.id) && task.preparation?.trip !== trip.id);
+  const tasks = visibleTasks(state).filter(task => trip.links.includes(task.id) && task.preparation?.trip !== trip.id);
   const notes = state.notes.filter(note => !note.archived && trip.links.includes(note.id));
   const obligations = (state.obligations ?? []).filter(record => trip.links.includes(record.id));
   const linked = [...notes.map(note => `- Note · ${note.title} [${note.id}]`),
@@ -166,7 +166,7 @@ export function travelAction(state, action, at, onRecord) {
   if (action.op === 'travel.item') return saveItem(state, trip, action, at);
   if (action.op === 'travel.prepare') return prepare(state, trip, action.steps, at);
   if (action.op !== 'travel.link') throw new Error('That travel action is unavailable.');
-  const records = [...state.notes.filter(note => !note.archived), ...state.tasks, ...(state.obligations ?? [])];
+  const records = [...state.notes.filter(note => !note.archived), ...visibleTasks(state), ...(state.obligations ?? [])];
   const linked = records.find(record => record.id === action.record);
   if (!linked) throw new Error('Choose an existing note, task, or administrative obligation by its ID.');
   if (trip.links.includes(linked.id) || linked.preparation?.trip === trip.id) return 'Already linked [' + linked.id + '].';

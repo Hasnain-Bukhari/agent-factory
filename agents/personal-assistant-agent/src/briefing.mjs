@@ -84,7 +84,7 @@ function completedToday(state, today, now) {
   for (const entry of state.history) {
     if (entry.action !== 'task.complete' || entry.at > now || dateKey(entry.at) !== today) continue;
     const task = tasks.get(entry.id);
-    if (task?.repeat && task.status !== 'completed') rows.push({ task, at: entry.at, occurrence: true });
+    if (task?.repeat && !['completed', 'removed'].includes(task.status)) rows.push({ task, at: entry.at, occurrence: true });
   }
   return rows.sort((a, b) => b.at.localeCompare(a.at));
 }

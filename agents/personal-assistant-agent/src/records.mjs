@@ -68,6 +68,7 @@ export const taskLine = record => '- ' + record.title + (record.due ? ' · due '
 const noteLine = record => '- ' + record.title + ' [' + record.id + '] · ' + record.kind + (record.category ? ' · ' + record.category : '') + '\n  ' + record.body;
 const reminderLine = record => '- ' + record.title + ' · ' + displayTime(record.nextAt) + (record.repeat ? ' · every ' + record.repeat.interval + ' ' + record.repeat.unit + (record.repeat.interval > 1 ? 's' : '') : '') + ' [' + record.id + ']';
 const active = record => record.status === 'pending';
+export const visibleTasks = state => state.tasks.filter(task => task.status !== 'removed');
 const scheduled = record => ['pending', 'waiting'].includes(record.status);
 const awaitingDelivery = (state, reminder) => Object.values(state.deliveries).some(job =>
   job.kind === 'reminder' && job.subject === reminder.id && ['sending', 'retry'].includes(job.status));
@@ -93,12 +94,46 @@ function updateAdvanceReminders(state, task, now) {
 }
 
 function cancelTaskReminders(state, task, at, matches) {
+  let count = 0;
   for (const reminder of state.reminders.filter(item => item.task === task.id && (scheduled(item) || awaitingDelivery(state, item)))) {
     if (matches && !matches(reminder)) continue;
     reminder.status = 'cancelled';
     reminder.updatedAt = at;
     addHistory(state, at, 'reminder.cancel-on-task-close', reminder.id);
+    count++;
   }
+  return count;
+}
+
+export function removeTasks(state, task, descendants, at) {
+  const seen = new Set([task.id]);
+  const selected = [task];
+  const visible = visibleTasks(state);
+  for (let index = 0; descendants && index < selected.length; index++) {
+    for (const child of visible.filter(record => record.parent === selected[index].id && !seen.has(record.id))) {
+      selected.push(child);
+      seen.add(child.id);
+    }
+  }
+  let reminders = 0;
+  for (const record of selected) {
+    record.removal = { root: task.id, status: record.status };
+    record.status = 'removed';
+    record.updatedAt = at;
+    reminders += cancelTaskReminders(state, record, at);
+  }
+  return { tasks: selected.length, reminders };
+}
+
+export function restoreTasks(state, task, at) {
+  const selected = state.tasks.filter(record => record.status === 'removed'
+    && (record.id === task.id || record.removal?.root === task.id));
+  for (const record of selected) {
+    record.status = record.removal.status;
+    record.updatedAt = at;
+    delete record.removal;
+  }
+  return selected.length;
 }
 
 export function writeTask(state, action, now, preparation = null, onRecord) {
@@ -138,7 +173,7 @@ export function writeTask(state, action, now, preparation = null, onRecord) {
 }
 
 function finishTask(state, action, now) {
-  const record = resolveRecord(state.tasks, action.id);
+  const record = resolveRecord(visibleTasks(state), action.id);
   if (!active(record)) return 'Task ' + record.title + ' is already ' + record.status + '.';
   if (action.op === 'task.complete' && record.repeat) {
     const occurrenceEnds = instant(shiftDay(record.due.slice(0, 10), 1), true);
@@ -217,7 +252,7 @@ export function savePreparationReminder(state, link, nextAt, title, now) {
 }
 
 export function actionTarget(state, action) {
-  const records = { 'task.cancel': state.tasks, 'note.delete': state.notes, 'reminder.cancel': state.reminders }[action.op];
+  const records = { 'task.cancel': visibleTasks(state), 'note.delete': state.notes, 'reminder.cancel': state.reminders }[action.op];
   return resolveRecord(records, action.id);
 }
 
@@ -237,7 +272,7 @@ export function localAction(state, action, now, onRecord) {
       return 'My name is reset to ' + DEFAULT_NAME + '.';
     case 'task.create': case 'task.update': return writeTask(state, action, now, null, onRecord);
     case 'task.rename_linked': {
-      const record = resolveRecord(state.tasks, action.id);
+      const record = resolveRecord(visibleTasks(state), action.id);
       if (record.status === 'cancelled') throw new Error('That linked task has been cancelled.');
       record.title = record.preparation ? administrationLabel(action.title) : requireText(action.title, 'task title');
       record.updatedAt = now;
@@ -245,7 +280,7 @@ export function localAction(state, action, now, onRecord) {
       return;
     }
     case 'task.reopen_linked': {
-      const record = resolveRecord(state.tasks, action.id);
+      const record = resolveRecord(visibleTasks(state), action.id);
       if (record.status !== 'completed') throw new Error('That linked task is unavailable.');
       record.status = 'pending';
       record.updatedAt = now;
@@ -254,7 +289,8 @@ export function localAction(state, action, now, onRecord) {
     }
     case 'task.complete': case 'task.cancel': return finishTask(state, action, now);
     case 'task.list': {
-      const listed = state.tasks.filter(task => {
+      const tasks = action.status === 'removed' ? state.tasks : visibleTasks(state);
+      const listed = tasks.filter(task => {
         if (action.status === 'overdue') return active(task) && overdue(task, now);
         return action.status === 'all' || task.status === action.status;
       });
@@ -330,7 +366,7 @@ export function relevantContext(state, skills, query, recentReminderId) {
   const candidates = {};
   const excerpt = ({ id, title, category, due, nextAt, status, kind, body }) =>
     ({ id, title, category, due, nextAt, status, kind, ...(body ? { excerpt: body.slice(0, 200) } : {}) });
-  if (query && (skills.includes('tasks') || skills.includes('reminders'))) candidates.tasks = matchRecords(state.tasks, query, 5).map(excerpt);
+  if (query && (skills.includes('tasks') || skills.includes('reminders'))) candidates.tasks = matchRecords(visibleTasks(state), query, 5).map(excerpt);
   if (query && skills.includes('memory')) candidates.notes = matchRecords(state.notes.filter(note => !note.archived), query, 5).map(excerpt);
   if (skills.includes('reminders')) {
     if (query) candidates.reminders = matchRecords(state.reminders.filter(item => scheduled(item) || item.status === 'fired'), query, 5).map(excerpt);

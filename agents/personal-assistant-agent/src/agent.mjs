@@ -19,7 +19,7 @@ import { claimDelegation, delegationApproval, delegationConnection, inspectDeleg
 import { applyEmailSend, emailGated, emailReadOnly, performEmail, prepareEmail } from './email-assistant.mjs';
 import { GmailError } from './gmail.mjs';
 import { validatePlan, validateRoute } from './model.mjs';
-import { actionTarget, containsSensitive, localAction, relevantContext, resolveRecord, savePreparationReminder } from './records.mjs';
+import { actionTarget, containsSensitive, localAction, relevantContext, resolveRecord, savePreparationReminder, visibleTasks } from './records.mjs';
 import { applyResearch, listResearch, previewResearch, researchContext, researchGated, researchReads, researchSpec } from './research.mjs';
 import { applyWeeklyWorkflow, dismissRoutine, inspectWeeklyReviewPreference, inspectWeeklyWorkflow, isWeeklyBriefingSuggestionRequest,
   isWeeklyReviewPreferenceRequest, isWeeklyWorkflowChange, previewWeeklyWorkflow, recordWeeklyBriefingRequest,
@@ -43,7 +43,7 @@ const expires = (at, minutes) => new Date(Date.parse(at) + minutes * 60_000).toI
 const originKey = origin => origin.channel + ':' + origin.ownerId;
 const approvalReply = (code, descriptions) => 'Please approve the following within 10 minutes\n'
   + descriptions.map(description => '- ' + description).join('\n') + '\nReply with confirm ' + code + ' or decline ' + code + '.';
-const checklistAction = action => action.op.startsWith('checklist.');
+const checklistAction = action => action.op.startsWith('checklist.') || ['record.delete', 'task.restore'].includes(action.op);
 
 function scopeKey(origin) {
   if (origin.channel === 'local' && origin.ownerId === LOCAL.ownerId) return originKey(origin);
@@ -268,10 +268,11 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
     }
     if (action.op === 'task.show') {
       return store.change(state => {
-        const task = resolveRecord(state.tasks, action.id);
+        const tasks = visibleTasks(state);
+        const task = resolveRecord(tasks, action.id);
         if (state.calendarTurns?.[scope] === turnId) setChecklistFocus(state, scope, task.id, null, at);
         const marker = task.status === 'completed' ? '✅ ' : task.status === 'pending' ? '⬜ ' : '◻️ ';
-        const children = state.tasks.filter(record => record.parent === task.id)
+        const children = tasks.filter(record => record.parent === task.id)
           .map(record => (record.status === 'completed' ? '✅ ' : '⬜ ') + record.title + ' [' + record.id + ']');
         return [marker + task.title + ' [' + task.id + ']', task.due && 'Due ' + task.due.replace('T', ' '),
           children.length && 'Subtasks\n' + children.join('\n'), formatParentChecklists(state, task.id)].filter(Boolean).join('\n\n');
@@ -368,7 +369,7 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
   async function performChecklists(actions, scope, turnId, request, publish, options = {}) {
     const gatedActions = actions.some(checklistGated);
     if (gatedActions && actions.some(action => !checklistGated(action))) {
-      return 'Request checklist deletions or bulk item removal separately so the targets can be reviewed.';
+      return 'Request deletions or bulk item removal separately so the targets can be reviewed.';
     }
     try {
       const result = await store.change(state => {
@@ -501,7 +502,7 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
     const scopedPreference = isWeeklyReviewPreferenceRequest(request);
     const saved = scopedPreference ? null : snapshot.conversations[scope];
     const previous = saved?.expiresAt > at ? saved : null;
-    const refs = previous?.refs.length ? [...snapshot.tasks, ...snapshot.notes, ...snapshot.reminders, ...(snapshot.obligations ?? []), ...travelTrips(snapshot)]
+    const refs = previous?.refs.length ? [...visibleTasks(snapshot), ...snapshot.notes, ...snapshot.reminders, ...(snapshot.obligations ?? []), ...travelTrips(snapshot)]
       .filter(record => previous.refs.includes(record.id) && !containsSensitive(record.title)).map(({ id, title }) => ({ id, title })) : [];
     const notification = !scopedPreference && Object.values(snapshot.deliveries).filter(job => job.kind === 'reminder' && job.status === 'sent'
       && job.finishedAt > expires(at, -30) && originKey(job.recipient) === scope)
@@ -525,7 +526,7 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
         if (skills.includes('research')) records.researchSchedules = researchContext(current);
         if (skills.includes('travel')) records.trips = travelContext(current, route.query);
         planningInput = { ...input, records };
-        if (skills.includes('checklists')) planningInput.checklistContext = checklistContext(current, scope, at, route.query, true);
+        if (skills.includes('checklists') || skills.includes('tasks')) planningInput.checklistContext = checklistContext(current, scope, at, route.query, true);
       }
       plan = validatePlan(await provider.plan(skills, instructions, planningInput), skills);
       if ((plan.message && containsSensitive(plan.message))
@@ -543,7 +544,7 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
     }
 
     if (plan.actions.every(checklistAction)) return performChecklists(plan.actions, scope, turnId, request, publish);
-    if (plan.actions.some(checklistGated)) return 'Request checklist deletions or bulk item removal separately so the targets can be reviewed.';
+    if (plan.actions.some(checklistGated)) return 'Request deletions or bulk item removal separately so the targets can be reviewed.';
 
     const emailProposal = plan.actions.some(action => emailGated.has(action.op));
     if (emailProposal && plan.actions.length !== 1) return 'Request one Gmail send or email capture at a time so it can be reviewed separately.';

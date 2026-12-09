@@ -183,6 +183,8 @@ Start with “Create a return trip,” then say “Create Packing, Before Trip a
 
 A conversation remembers its current activity and checklist for 30 minutes. Use an activity name or the returned ID to switch targets. If names match in several places, reply with a selection number or ID. You can rename, archive, restore, reorder and move lists or items in ordinary messages. Checklist deletion and bulk item removal ask for same-conversation approval. “Undo” reverses the last supported checklist change in that conversation if the affected records still match. Telegram also offers **View checklist** and **Undo** buttons after applicable changes. WhatsApp uses the same progress and selection text.
 
+Say “Delete the Packing checklist” or “Delete the task Pay the library fee,” then confirm the preview. When a task and checklist share a title, an unqualified deletion offers a choice. A legacy checklist stored as a task tree shows the number of subtasks in the deletion preview. “List deleted tasks” finds recoverable tasks. Use “Restore the task” with its title or ID, or “Undo” to reverse the last supported deletion in that conversation.
+
 Ask “Audit my checklist organization” to find old task trees or unresolved checklist links. To reuse an old task tree, say “Use [old task] and its subtasks as a checklist under [activity].” The checklist references the existing subtasks and their completion. Removing an entry from a checklist leaves its linked task available in Tasks. Use task operations for dates and reminders.
 
 ## Research public topics

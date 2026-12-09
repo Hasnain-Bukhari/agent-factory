@@ -3,11 +3,11 @@ import {
   checklistFocus, checklistItem, checklistItemLine, checklistKey, checklistLabel, checklistParents, checklistPath,
   checklistProgress, checklistRecords, formatChecklist, formatParentChecklists, newChecklist, setChecklistFocus
 } from './checklist-data.mjs';
-import { id, localAction } from './records.mjs';
+import { id, localAction, removeTasks, restoreTasks, visibleTasks } from './records.mjs';
 import { addHistory } from './storage.mjs';
 
 export const checklistReads = new Set(['checklist.show', 'checklist.list', 'checklist.overview', 'checklist.audit', 'checklist.suggest']);
-export const checklistGated = action => action.op === 'checklist.delete' || (action.op === 'checklist.item_remove'
+export const checklistGated = action => ['checklist.delete', 'record.delete'].includes(action.op) || (action.op === 'checklist.item_remove'
   && (action.all || action.items.length >= 10));
 
 export class ChecklistChoice extends Error {
@@ -70,6 +70,39 @@ function resolveList(state, selector, parent, focus, { restore = false, items = 
       : 'Which checklist should I use?');
 }
 
+function deleteRecord(state, { target, kind, parent, descendants }, scope, focus, at, field) {
+  const explicitParent = parent !== null;
+  const parentId = explicitParent ? resolveParent(state, parent, focus) : focus?.parent;
+  const selector = target ?? (kind === 'task' ? focus?.parent : focus?.id ?? focus?.parent);
+  if (!selector) throw new Error('Which task or checklist should I delete? Give its title or ID.');
+  const inActivity = record => !explicitParent
+    || (record.parent ?? record.preparation?.trip ?? record.preparation?.obligation ?? null) === parentId
+    || (state.trips ?? []).some(trip => trip.id === parentId && trip.links.includes(record.id));
+  const lists = kind === 'task' ? [] : matching(checklistRecords(state).filter(inActivity), selector);
+  const localLists = lists.filter(list => list.parent === parentId);
+  const tasks = visibleTasks(state);
+  const taskMatches = kind === 'checklist' && lists.length ? [] : matching(tasks.filter(inActivity), selector)
+    .filter(task => kind !== 'checklist' || tasks.some(child => child.parent === task.id));
+  const selected = choose([...(localLists.length ? localLists : lists), ...taskMatches], field,
+    record => record.items ? 'Checklist · ' + checklistPath(state, record) : 'Task · ' + record.title,
+    'Which record should I delete?', 'I couldn’t find that ' + (kind === 'either' ? 'task or checklist' : kind) + '. Check its title or ID.');
+  if (selected.items) {
+    if (selected.status === 'removed') return 'That checklist is already deleted. Ask to restore it.';
+    selected.status = 'removed';
+    setChecklistFocus(state, scope, selected.parent, null, at);
+    return '🗑 Removed checklist · ' + checklistPath(state, selected) + '\nRestore or undo available.';
+  }
+  const legacy = kind === 'checklist';
+  const removed = removeTasks(state, selected, legacy || descendants, at);
+  if (tasks.some(task => task.id === focus?.parent && task.status === 'removed')) delete state.conversations[scope].checklist;
+  const details = [
+    removed.tasks > 1 ? (removed.tasks - 1) + (removed.tasks === 2 ? ' subtask' : ' subtasks') : '',
+    removed.reminders ? removed.reminders + (removed.reminders === 1 ? ' linked reminder' : ' linked reminders') : ''
+  ].filter(Boolean).join(' · ');
+  return '🗑 Removed ' + (legacy ? 'legacy checklist' : 'task') + ' · ' + selected.title + ' [' + selected.id + ']'
+    + (details ? '\n' + details : '') + '\nRestore or undo available.';
+}
+
 function checkName(state, title, parent, exclude) {
   const matches = checklistRecords(state).filter(list =>
     list.id !== exclude && list.parent === parent && checklistKey(list.title) === checklistKey(title));
@@ -113,7 +146,7 @@ function setDone(state, list, items, done, at) {
 }
 
 function audit(state) {
-  const parents = new Set(checklistParents(state).map(record => record.id));
+  const parents = new Set(checklistParents(state, true).map(record => record.id));
   const broken = checklistRecords(state).filter(list => list.parent !== null && !parents.has(list.parent));
   const taskIds = new Set(state.tasks.map(task => task.id));
   const missingTasks = checklistRecords(state).flatMap(list => list.items.filter(item => item.task && !taskIds.has(item.task))
@@ -121,7 +154,8 @@ function audit(state) {
   const lists = checklistRecords(state);
   const duplicates = lists.filter(list => lists.some(other => other.id !== list.id && other.parent === list.parent
     && checklistKey(other.title) === checklistKey(list.title)));
-  const unlinkedTrees = state.tasks.filter(task => state.tasks.some(child => child.parent === task.id)
+  const tasks = visibleTasks(state);
+  const unlinkedTrees = tasks.filter(task => tasks.some(child => child.parent === task.id)
     && !checklistRecords(state).some(list => list.sourceTask === task.id));
   return ['Checklist organization', ...broken.map(list => '• Missing parent · ' + list.title + ' [' + list.id + ']'), ...missingTasks,
     ...duplicates.map(list => '• Duplicate name · ' + checklistPath(state, list) + ' [' + list.id + ']'),
@@ -134,6 +168,16 @@ function audit(state) {
 function actionReply(state, action, scope, at) {
   const focus = checklistFocus(state, scope, at);
   const activate = list => setChecklistFocus(state, scope, list.parent, list.status === 'active' ? list.id : null, at);
+  if (action.op === 'record.delete') return deleteRecord(state, action, scope, focus, at, ['target']);
+  if (action.op === 'checklist.delete') return deleteRecord(state,
+    { target: action.checklist, kind: 'checklist', parent: action.parent }, scope, focus, at, ['checklist']);
+  if (action.op === 'task.restore') {
+    const task = choose(matching(state.tasks.filter(record => record.status === 'removed'), action.id),
+      ['id'], parentLabel, 'Which task should I restore?', 'I couldn’t find that deleted task. Check its title or ID.');
+    const count = restoreTasks(state, task, at);
+    setChecklistFocus(state, scope, task.id, null, at);
+    return '✅ Restored task · ' + task.title + ' [' + task.id + ']' + (count > 1 ? '\nRestored ' + (count - 1) + ' subtasks.' : '');
+  }
   if (action.op === 'checklist.audit') return audit(state);
   if (action.op === 'checklist.suggest') return ['Suggested items · ' + checklistLabel(action.title),
     ...action.items.map(value => '• ' + checklistLabel(value))].join('\n');
@@ -168,9 +212,10 @@ function actionReply(state, action, scope, at) {
     return replies.join('\n');
   }
   if (action.op === 'checklist.adopt') {
-    const source = choose(matching(state.tasks, action.source), ['source'], parentLabel, 'Which task tree?',
+    const tasks = visibleTasks(state);
+    const source = choose(matching(tasks, action.source), ['source'], parentLabel, 'Which task tree?',
       'I couldn’t find that existing task.');
-    const children = state.tasks.filter(task => task.parent === source.id);
+    const children = tasks.filter(task => task.parent === source.id);
     if (!children.length) throw new Error('That task has no existing subtasks to adopt.');
     const existing = checklistRecords(state).find(list => list.sourceTask === source.id);
     if (existing) throw new Error('That task tree is already linked to ' + checklistPath(state, existing) + '. Move or restore that checklist.');
@@ -209,21 +254,19 @@ function actionReply(state, action, scope, at) {
       activate(list);
       return mutation(state, list, 'Moved checklist');
     }
-    case 'checklist.delete':
     case 'checklist.archive':
     case 'checklist.restore': {
       if (action.op === 'checklist.restore') {
         const parent = action.destination ? resolveParent(state, action.destination, focus, ['destination']) : list.parent;
-        if (parent !== null && !checklistParents(state).some(record => record.id === parent)) {
+        if (parent !== null && !checklistParents(state, true).some(record => record.id === parent)) {
           throw new Error('This checklist has a missing parent. Provide a destination when restoring it.');
         }
         if (checkName(state, list.title, parent, list.id)) throw new Error('A checklist with that name already exists in this location.');
         list.parent = parent;
       }
-      list.status = { 'checklist.delete': 'removed', 'checklist.archive': 'archived', 'checklist.restore': 'active' }[action.op];
+      list.status = action.op === 'checklist.archive' ? 'archived' : 'active';
       activate(list);
-      return list.status === 'removed' ? '🗑 Removed checklist · ' + checklistPath(state, list) + '\nRestore or undo available.'
-        : mutation(state, list, list.status === 'archived' ? 'Archived checklist' : 'Restored checklist');
+      return mutation(state, list, list.status === 'archived' ? 'Archived checklist' : 'Restored checklist');
     }
     case 'checklist.item_add': {
       const used = new Set(list.items.map(item => checklistKey(checklistItem(state, item).title)));
@@ -301,10 +344,18 @@ function currentChangesMatch(state, changes) {
   return changes.every(change => isDeepStrictEqual((state[change.field] ?? []).find(record => record.id === change.id) ?? null, change.after));
 }
 
+function taskLinks(task, tasks, reminders) {
+  return {
+    task,
+    children: tasks.filter(child => child.parent === task && child.status !== 'removed').map(child => child.id),
+    reminders: reminders.filter(record => record.task === task).map(({ id, status }) => ({ id, status }))
+  };
+}
+
 function undo(state, scope, at, expectedId) {
   const entry = state.checklistUndo?.[scope];
-  if (!entry || (expectedId && entry.id !== expectedId)) return 'There’s no matching checklist change to undo.';
-  if (!currentChangesMatch(state, entry.changes)) return 'That change has been superseded. Review the current checklist before editing it.';
+  if (!entry || (expectedId && entry.id !== expectedId)) return 'There’s no matching task or checklist change to undo.';
+  if (!currentChangesMatch(state, entry.changes)) return 'That change has been superseded. Review the current record before editing it.';
   for (const { field, id: recordId, before } of entry.changes) {
     const records = state[field];
     const index = records.findIndex(record => record.id === recordId);
@@ -317,7 +368,8 @@ function undo(state, scope, at, expectedId) {
   else if (state.conversations[scope]) delete state.conversations[scope].checklist;
   addHistory(state, at, 'checklist.undo', entry.id);
   const list = checklistRecords(state).find(list => list.id === focus?.id && list.status === 'active');
-  return '↩️ Undid the last checklist change.' + (list ? '\n\n' + formatChecklist(state, list) : '');
+  const subject = entry.subject ?? 'checklist';
+  return '↩️ Undid the last ' + subject + ' change.' + (list ? '\n\n' + formatChecklist(state, list) : '');
 }
 
 export function runChecklistActions(state, actions, scope, at, { expectedUndo, preview = false } = {}) {
@@ -337,9 +389,11 @@ export function runChecklistActions(state, actions, scope, at, { expectedUndo, p
   });
   const changes = canChange ? changesSince(state, before) : [];
   if (preview) {
-    const relatedTasks = new Set(changes.flatMap(change => change.before.items.flatMap(item => item.task ? [item.task] : [])));
+    const relatedTasks = new Set(changes.flatMap(change => (change.before?.items ?? []).flatMap(item => item.task ? [item.task] : [])));
     return { changes, focus: checklistFocus(state, scope, at),
       dependencies: [...relatedTasks].map(task => ({ field: 'tasks', id: task, after: before.tasks.get(task) ?? null })),
+      taskLinks: changes.filter(change => change.field === 'tasks')
+        .map(change => taskLinks(change.id, [...before.tasks.values()], [...before.reminders.values()])),
       text: replies.join('\n\n') };
   }
   return finishChange(state, scope, at, changes, focusBefore, replies.join('\n\n'));
@@ -348,24 +402,29 @@ export function runChecklistActions(state, actions, scope, at, { expectedUndo, p
 function finishChange(state, scope, at, changes, focusBefore, text) {
   if (changes.length) {
     const undoId = id('undo');
-    (state.checklistUndo ??= {})[scope] = { id: undoId, changes, focus: focusBefore };
-    addHistory(state, at, 'checklist.change', undoId);
+    const subject = changes.some(change => change.field === 'checklists')
+      || changes.every(change => change.before?.status !== 'removed' && change.after.status !== 'removed') ? 'checklist' : 'task';
+    (state.checklistUndo ??= {})[scope] = { id: undoId, changes, focus: focusBefore, subject };
+    addHistory(state, at, subject + '.change', undoId);
     if (!text.includes('undo available.') && !text.includes('Undo available.')) text += '\n\nUndo available.';
   }
   const active = checklistFocus(state, scope, at)?.id;
-  return { text, list: changes.length ? active : null, undo: changes.length ? state.checklistUndo[scope].id : null };
+  return { text, list: changes.some(change => change.field === 'checklists') ? active : null,
+    undo: changes.length ? state.checklistUndo[scope].id : null };
 }
 
 export function applyChecklistApproval(state, preview, scope, at) {
   const { changes, focus, text, dependencies } = preview;
-  if (!currentChangesMatch(state, [...changes.map(change => ({ ...change, after: change.before })), ...dependencies])) {
-    return { text: 'The checklist changed after the preview. Review it and ask again.' };
+  if (!currentChangesMatch(state, [...changes.map(change => ({ ...change, after: change.before })), ...dependencies])
+    || (preview.taskLinks ?? []).some(expected => !isDeepStrictEqual(expected, taskLinks(expected.task, state.tasks, state.reminders)))) {
+    return { text: 'The target changed after the preview. Review it and ask again.' };
   }
   const focusBefore = checklistFocus(state, scope, at);
-  for (const { id: recordId, after } of changes) {
-    const index = state.checklists.findIndex(list => list.id === recordId);
-    state.checklists[index] = after;
+  for (const { field, id: recordId, after } of changes) {
+    const index = state[field].findIndex(record => record.id === recordId);
+    state[field][index] = after;
   }
   if (focus) setChecklistFocus(state, scope, focus.parent, focus.id, at);
+  else if (state.conversations[scope]) delete state.conversations[scope].checklist;
   return finishChange(state, scope, at, changes, focusBefore, text);
 }
