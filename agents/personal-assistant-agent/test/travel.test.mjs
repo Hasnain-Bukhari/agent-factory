@@ -16,7 +16,7 @@ const at = '2026-12-07T02:00:00.000Z';
 const create = { op: 'travel.create', title: 'Sample Singapore Weekend', destination: 'Singapore', start: '2027-02-12', end: '2027-02-14' };
 const modify = (id, values) => ({ op: 'travel.update', id, title: null, destination: null, start: null, end: null, status: null, ...values });
 const itinerary = (id, values) => ({ op: 'travel.item', id, item: null, kind: null, title: null, start: null, end: null, reference: null, status: null, ...values });
-const show = id => ({ op: 'travel.show', id });
+const show = id => ({ op: 'travel.show', id, history: true });
 const list = status => ({ op: 'travel.list', query: null, status });
 const entry = { op: 'travel.research', kind: 'requirements', topic: 'Singapore', urls: [] };
 const advisory = 'https://www.ica.gov.sg/about-ica/news-and-publications/public-advisories/visiting-singapore';
@@ -127,7 +127,7 @@ test('a synthetic itinerary survives restart with its bookings, existing records
   await s.request('The provider already cancelled my flight', itinerary(trip, { item: outbound.id, status: 'cancelled' }));
   const details = await s.request('Show the full itinerary', show(trip));
   assert.match(details, /owner-reported cancelled · Reference label Airline receipt/u);
-  assert.match(details, /Pack headphones[\s\S]*2027-02-09[\s\S]*Check in for outbound flight[^\n]*completed/u);
+  assert.match(details, /Pack headphones[\s\S]*📋 Preparation — 1\/3[\s\S]*2027-02-09[\s\S]*✅ Check in for outbound flight/u);
   assert.match(details, /Linked records[\s\S]*Morning flights[\s\S]*Passport · 2027-12-01/u);
   assert.doesNotMatch(details, /Home travel folder|Prefer morning flights in this fixture/u);
   assert.match(details, /Recent history[\s\S]*Updated flight · Outbound flight · cancelled/u);

@@ -101,7 +101,7 @@ function cancelTaskReminders(state, task, at, matches) {
   }
 }
 
-export function writeTask(state, action, now, preparation = null) {
+export function writeTask(state, action, now, preparation = null, onRecord) {
   const creating = action.op === 'task.create';
   const current = creating ? null : resolveRecord(state.tasks.filter(active), action.id);
   const linked = preparation ?? current?.preparation;
@@ -119,8 +119,12 @@ export function writeTask(state, action, now, preparation = null) {
   const duplicate = state.tasks.find(item => item.id !== current?.id && active(item) && normalize(item.title) === normalize(title)
     && item.due === due && item.parent === parent && item.preparation?.obligation === linked?.obligation
     && item.preparation?.trip === linked?.trip);
-  if (duplicate) return 'Already on your task list: ' + duplicate.title + ' [' + duplicate.id + '].';
+  if (duplicate) {
+    onRecord?.(duplicate.id);
+    return 'Already on your task list: ' + duplicate.title + ' [' + duplicate.id + '].';
+  }
   const record = current ?? { id: id('task'), createdAt: now, status: 'pending' };
+  onRecord?.(record.id);
   const anchor = repeat ? (current?.due === due && equalRepeat(current.repeat, repeat) ? current.anchor : instant(due, true)) : null;
   const dueChanged = current?.due !== due;
   if (current && !dueChanged && current.title === title && current.priority === priority && current.category === category
@@ -217,7 +221,7 @@ export function actionTarget(state, action) {
   return resolveRecord(records, action.id);
 }
 
-export function localAction(state, action, now) {
+export function localAction(state, action, now, onRecord) {
   switch (action.op) {
     case 'identity.show': return 'I’m ' + (state.settings.agent_name ?? DEFAULT_NAME) + '.';
     case 'identity.set': {
@@ -231,7 +235,23 @@ export function localAction(state, action, now) {
       state.settings.agent_name = null;
       addHistory(state, now, action.op, null);
       return 'My name is reset to ' + DEFAULT_NAME + '.';
-    case 'task.create': case 'task.update': return writeTask(state, action, now);
+    case 'task.create': case 'task.update': return writeTask(state, action, now, null, onRecord);
+    case 'task.rename_linked': {
+      const record = resolveRecord(state.tasks, action.id);
+      if (record.status === 'cancelled') throw new Error('That linked task has been cancelled.');
+      record.title = record.preparation ? administrationLabel(action.title) : requireText(action.title, 'task title');
+      record.updatedAt = now;
+      addHistory(state, now, action.op, record.id);
+      return;
+    }
+    case 'task.reopen_linked': {
+      const record = resolveRecord(state.tasks, action.id);
+      if (record.status !== 'completed') throw new Error('That linked task is unavailable.');
+      record.status = 'pending';
+      record.updatedAt = now;
+      addHistory(state, now, action.op, record.id);
+      return;
+    }
     case 'task.complete': case 'task.cancel': return finishTask(state, action, now);
     case 'task.list': {
       const listed = state.tasks.filter(task => {

@@ -7,7 +7,7 @@ import path from 'node:path';
 const initialState = () => ({
   version: 1,
   settings: { agent_name: null, briefingSchedules: {}, destination: null },
-  tasks: [], notes: [], reminders: [], obligations: [],
+  tasks: [], notes: [], reminders: [], obligations: [], checklists: [], checklistLegacyImported: true,
   conversations: {}, confirmations: {}, channels: {}, recentMutations: {},
   deliveries: {}, history: [], calendarWrites: {}, calendarTurns: {},
   emailDrafts: {}, emailSends: {}, emailTracks: {}, emailTurns: {},
@@ -16,6 +16,15 @@ const initialState = () => ({
 
 const regularOpen = constants.O_NOFOLLOW | constants.O_NONBLOCK;
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const uniqueIds = records => new Set(records.map(record => record.id)).size === records.length;
+function validChecklists(lists) {
+  return Array.isArray(lists) && lists.every(list => isObject(list) && /^list-[a-f0-9]{16}$/.test(list.id)
+    && typeof list.title === 'string' && list.title.trim() && (list.parent === null || typeof list.parent === 'string')
+    && ['active', 'archived', 'removed'].includes(list.status) && Array.isArray(list.items)
+    && list.items.every(item => isObject(item) && /^item-[a-f0-9]{16}$/.test(item.id)
+      && (typeof item.task === 'string' || (typeof item.title === 'string' && item.title.trim() && typeof item.done === 'boolean'))))
+    && uniqueIds(lists) && uniqueIds(lists.flatMap(list => list.items));
+}
 const exists = file => lstat(file).then(() => true, error => {
   if (error.code === 'ENOENT') return false;
   throw error;
@@ -77,6 +86,7 @@ export function createStore(directory) {
     try {
       const value = JSON.parse(raw);
       if (value?.version !== 1 || !['tasks', 'notes', 'reminders', 'history'].every(key => Array.isArray(value[key]))
+        || (Object.hasOwn(value, 'checklists') && !validChecklists(value.checklists))
         || ['obligations', 'trips', 'routineActivity'].some(key => Object.hasOwn(value, key) && !Array.isArray(value[key]))
         || !['tasks', 'notes', 'reminders', 'obligations', 'trips'].every(key => (value[key] ?? [])
           .every(record => isObject(record) && typeof record.id === 'string' && record.id.length > 0))
@@ -84,7 +94,7 @@ export function createStore(directory) {
         || !['settings', 'conversations', 'confirmations', 'channels', 'recentMutations', 'deliveries',
           ...['calendarWrites', 'calendarTurns', 'emailDrafts', 'emailSends', 'emailTracks', 'emailTurns',
             'researchSchedules', 'researchTurns', 'routineSuggestions', 'weeklyReviewPreference', 'watches', 'coordination',
-            'delegations'].filter(key => Object.hasOwn(value, key))].every(key => isObject(value[key]))
+            'delegations', 'checklistUndo'].filter(key => Object.hasOwn(value, key))].every(key => isObject(value[key]))
         || !['conversations', 'confirmations', 'channels', 'deliveries'].every(key => Object.values(value[key]).every(isObject))) throw new Error();
       return value;
     } catch {
@@ -112,7 +122,12 @@ export function createStore(directory) {
         const before = JSON.stringify(state, null, 2);
         const result = mutate(state);
         const after = JSON.stringify(state, null, 2);
-        if (after !== before) await replace(file, after + '\n');
+        if (after !== before) {
+          if (Object.hasOwn(state, 'checklists') && !validChecklists(state.checklists)) {
+            throw new Error('The checklist records could not be verified.');
+          }
+          await replace(file, after + '\n');
+        }
         return result;
       });
     }

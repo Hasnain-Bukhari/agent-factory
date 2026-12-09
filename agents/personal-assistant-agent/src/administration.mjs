@@ -1,4 +1,5 @@
-import { administrationLabel, id, matchRecords, resolveRecord, taskLine, writeReminder, writeTask } from './records.mjs';
+import { addPreparationChecklist, formatParentChecklists } from './checklist-data.mjs';
+import { administrationLabel, id, matchRecords, resolveRecord, writeReminder, writeTask } from './records.mjs';
 import { addHistory } from './storage.mjs';
 import { dateKey, displayTime, instant, shiftDay } from './time.mjs';
 
@@ -46,13 +47,12 @@ function displayObligation(record, now) {
 }
 
 function show(state, record, now) {
-  const checklist = preparation(state, record);
   const reminder = currentReminder(state, record);
   return [displayObligation(record, now),
     record.reference && 'Document reference · ' + record.reference,
     reminder && reminder.adminLink.cutoff > now && 'Advance reminder · ' + displayTime(reminder.nextAt) + ' (Bangkok)'
       + (reminder.status === 'fired' ? ' · processed' : '') + ' [' + reminder.id + ']',
-    checklist.length && 'Preparation checklist\n' + checklist.map(taskLine).join('\n')
+    formatParentChecklists(state, record.id)
   ].filter(Boolean).join('\n');
 }
 
@@ -65,7 +65,7 @@ function retireReminder(state, reminder, now) {
 
 const reminderTitle = record => record.title + ' · due ' + record.due + ' (Bangkok) [' + record.id + ']';
 
-function save(state, record, action, now) {
+function save(state, record, action, now, onRecord) {
   const previous = record.id ? currentReminder(state, record) : null;
   const title = action.label === null ? record.title : administrationLabel(action.label);
   const due = action.due === null ? record.due : dateOnly(action.due);
@@ -73,7 +73,10 @@ function save(state, record, action, now) {
     : action.reference === '' ? null : administrationLabel(action.reference);
   const duplicate = obligations(state).find(item => item.id !== record.id && item.status === 'active'
     && item.kind === record.kind && key(item.title) === key(title) && item.due === due);
-  if (duplicate) return 'Already tracking ' + displayObligation(duplicate, now) + '.';
+  if (duplicate) {
+    onRecord?.(duplicate.id);
+    return 'Already tracking ' + displayObligation(duplicate, now) + '.';
+  }
   const leadDays = action.advance_days ?? previous?.adminLink.leadDays;
   const reschedule = leadDays != null && (!previous || previous.adminLink.leadDays !== leadDays || record.due !== due);
   const when = reschedule ? shiftDay(due, -leadDays) + 'T09:00' : null;
@@ -87,6 +90,7 @@ function save(state, record, action, now) {
     (state.obligations ??= []).push(record);
   }
   Object.assign(record, { title, due, reference, updatedAt: now });
+  onRecord?.(record.id);
   addHistory(state, now, action.op, record.id);
   const reply = (creating ? 'Tracking ' : 'Updated ') + displayObligation(record, now) + '.';
   if (!reschedule) {
@@ -108,23 +112,26 @@ function prepare(state, record, steps, now) {
   const additions = new Map(labels.map(label => [key(label), label]));
   for (const label of used) additions.delete(label);
   if (existing.length + additions.size > 8) throw new Error('An obligation can have up to eight preparation steps.');
+  const previous = state.tasks.length;
   for (const [step, title] of additions) {
     writeTask(state, { op: 'task.create', title, due: null, priority: null, category: 'administration', parent: null, repeat: null },
       now, { obligation: record.id, key: step });
   }
+  addPreparationChecklist(state, record.id, state.tasks.slice(previous), { requireOpen: true });
   return (additions.size ? 'Added preparation tasks.\n' : 'Those preparation steps are already on this checklist.\n') + show(state, record, now);
 }
 
-export function administrationAction(state, action, now) {
+export function administrationAction(state, action, now, onRecord) {
   if (action.op === 'admin.list') {
     const matches = find(state, action.query, action.status, 12);
     return matches.length ? matches.map(item => '- ' + displayObligation(item, now)).join('\n')
       : 'No matching administrative obligations.';
   }
   if (action.op === 'admin.track') {
-    return save(state, { kind: action.kind, title: types[action.kind][0], reference: null }, action, now);
+    return save(state, { kind: action.kind, title: types[action.kind][0], reference: null }, action, now, onRecord);
   }
   const record = resolveRecord(obligations(state), action.id);
+  onRecord?.(record.id);
   if (action.op === 'admin.show') return show(state, record, now);
   if (record.status === 'completed') return 'Already completed ' + displayObligation(record, now) + '.';
   if (action.op === 'admin.update') return save(state, record, action, now);

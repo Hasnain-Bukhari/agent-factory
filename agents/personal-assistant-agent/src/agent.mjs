@@ -9,6 +9,8 @@ import {
   applyCalendarWrite, calendarGated, calendarReads, prepareCalendar, prepareLink, prepDue, prepTitle, previewCalendarRetry,
   queueCalendarWrites, readCalendar
 } from './calendar-scheduling.mjs';
+import { checklistContext, checklistFocus, formatParentChecklists, importLegacyPreparation, setChecklistFocus } from './checklist-data.mjs';
+import { applyChecklistApproval, ChecklistChoice, checklistGated, runChecklistActions } from './checklists.mjs';
 import { applyCoordination, coordinationApproval, formatCoordinationSchedule, formatCoordinationStatus, inspectCoordination,
   parseCoordinationRequest, previewCoordination, readCoordinationSchedule, saveCoordinationHandoff } from './coordination.mjs';
 import { checkCoordinationConflicts } from './coordination-conflicts.mjs';
@@ -17,7 +19,7 @@ import { claimDelegation, delegationApproval, delegationConnection, inspectDeleg
 import { applyEmailSend, emailGated, emailReadOnly, performEmail, prepareEmail } from './email-assistant.mjs';
 import { GmailError } from './gmail.mjs';
 import { validatePlan, validateRoute } from './model.mjs';
-import { actionTarget, containsSensitive, localAction, relevantContext, savePreparationReminder } from './records.mjs';
+import { actionTarget, containsSensitive, localAction, relevantContext, resolveRecord, savePreparationReminder } from './records.mjs';
 import { applyResearch, listResearch, previewResearch, researchContext, researchGated, researchReads, researchSpec } from './research.mjs';
 import { applyWeeklyWorkflow, dismissRoutine, inspectWeeklyReviewPreference, inspectWeeklyWorkflow, isWeeklyBriefingSuggestionRequest,
   isWeeklyReviewPreferenceRequest, isWeeklyWorkflowChange, previewWeeklyWorkflow, recordWeeklyBriefingRequest,
@@ -41,6 +43,7 @@ const expires = (at, minutes) => new Date(Date.parse(at) + minutes * 60_000).toI
 const originKey = origin => origin.channel + ':' + origin.ownerId;
 const approvalReply = (code, descriptions) => 'Please approve the following within 10 minutes\n'
   + descriptions.map(description => '- ' + description).join('\n') + '\nReply with confirm ' + code + ' or decline ' + code + '.';
+const checklistAction = action => action.op.startsWith('checklist.');
 
 function scopeKey(origin) {
   if (origin.channel === 'local' && origin.ownerId === LOCAL.ownerId) return originKey(origin);
@@ -158,12 +161,13 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
     return 'This Calendar approval needs a fresh preview. Please ask again.';
   }
 
-  async function confirm(command, origin, scope) {
+  async function confirm(command, origin, scope, publish) {
     const [, word, code] = command;
     const pending = await store.change(state => {
       const at = now();
       // A confirmation command is also an intervening turn for any preview still being prepared.
       delete state.calendarTurns?.[scope];
+      if (state.conversations[scope]) delete state.conversations[scope].checklistChoice;
       const item = state.confirmations[scope];
       if (!item || item.expiresAt <= at || item.code !== code.toLowerCase()) {
         delete state.confirmations[scope];
@@ -176,7 +180,9 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
           queueCalendarWrites(state, item.items.filter(proposal => !proposal.emailCapture), scope, at);
         }
         for (const proposal of item.items) {
-          if (localGated.has(proposal.action.op)) {
+          if (proposal.checklistPreview) {
+            proposal.checklistResult = applyChecklistApproval(state, proposal.checklistPreview, scope, at);
+          } else if (localGated.has(proposal.action.op)) {
             try { proposal.localResult = applyLocalApproval(state, proposal, origin, at); }
             catch (error) { proposal.localResult = safeMessage(error); }
           } else if (delegationApproval(proposal.action.op)) {
@@ -207,7 +213,12 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
       ? 'Declined. The Interview Preparation request remains a local draft.' : 'Declined. The proposed actions were discarded.';
     const replies = [];
     for (const item of pending.items) {
-      try { replies.push(await applyConfirmed(item, origin, pending.expiresAt)); }
+      try {
+        if (item.checklistResult) {
+          publish(item.checklistResult);
+          replies.push(item.checklistResult.text);
+        } else replies.push(await applyConfirmed(item, origin, pending.expiresAt));
+      }
       catch (error) {
         replies.push(safeMessage(error) + (item.retryKey ? '\nCalendar action reference ' + item.retryKey + '.' : ''));
       }
@@ -235,12 +246,36 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
     if (action.op === 'research.run') return (await research.run(researchSpec(action, request), at)).content;
     if (action.op === 'travel.research') return travelResearch(research, action, request, at);
     if (action.op.startsWith('travel.')) {
-      if (travelReads.has(action.op)) return travelAction(await store.read(), action, at);
-      return store.change(state => travelAction(state, action, at));
+      if (action.op === 'travel.list' || action.op === 'travel.decisions') return travelAction(await store.read(), action, at);
+      return store.change(state => {
+        if (action.op === 'travel.show' && action.id === null) {
+          const trips = travelTrips(state);
+          const focus = checklistFocus(state, scope, at);
+          const current = trips.find(trip => trip.id === focus?.parent);
+          if (!current && trips.length !== 1) return trips.length ? 'Which trip do you mean? Give its title.' : 'No trips are recorded.';
+          action = { ...action, id: (current ?? trips[0]).id };
+        }
+        return travelAction(state, action, at, parent => {
+          if (state.calendarTurns?.[scope] === turnId) setChecklistFocus(state, scope, parent, null, at);
+        });
+      });
     }
     if (action.op.startsWith('admin.')) {
-      if (administrationReads.has(action.op)) return administrationAction(await store.read(), action, at);
-      return store.change(state => administrationAction(state, action, at));
+      if (action.op === 'admin.list') return administrationAction(await store.read(), action, at);
+      return store.change(state => administrationAction(state, action, at, parent => {
+        if (state.calendarTurns?.[scope] === turnId) setChecklistFocus(state, scope, parent, null, at);
+      }));
+    }
+    if (action.op === 'task.show') {
+      return store.change(state => {
+        const task = resolveRecord(state.tasks, action.id);
+        if (state.calendarTurns?.[scope] === turnId) setChecklistFocus(state, scope, task.id, null, at);
+        const marker = task.status === 'completed' ? '✅ ' : task.status === 'pending' ? '⬜ ' : '◻️ ';
+        const children = state.tasks.filter(record => record.parent === task.id)
+          .map(record => (record.status === 'completed' ? '✅ ' : '⬜ ') + record.title + ' [' + record.id + ']');
+        return [marker + task.title + ' [' + task.id + ']', task.due && 'Due ' + task.due.replace('T', ' '),
+          children.length && 'Subtasks\n' + children.join('\n'), formatParentChecklists(state, task.id)].filter(Boolean).join('\n\n');
+      });
     }
     if (action.op.startsWith('email.')) return performEmail({ store, gmail, provider, action, at, origin: scope });
     if (action.op === 'routine.review') return store.change(state => reviewRoutines(state, action.view, now()));
@@ -269,16 +304,20 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
     if (action.op === 'briefing.schedule') return store.change(state => setBriefingSchedule(state, action, at));
     if (calendarReads.has(action.op)) return readCalendar(calendar, action, at);
     if (reading.has(action.op)) return localAction(await store.read(), action, at);
-    return store.change(state => localAction(state, action, at));
+    return store.change(state => localAction(state, action, at, parent => {
+      if (state.calendarTurns?.[scope] === turnId) setChecklistFocus(state, scope, parent, null, at);
+    }));
   }
 
   async function beginProtectedTurn(scope, turn) {
     return store.change(state => {
+      importLegacyPreparation(state);
       if (turn === null) {
         // A runtime-only read still interrupts immediate approvals and in-flight previews.
         delete state.calendarTurns?.[scope];
         delete state.emailTurns?.[scope];
         delete state.researchTurns?.[scope];
+        if (state.conversations[scope]) delete state.conversations[scope].checklistChoice;
       } else {
         state.calendarTurns ??= {};
         state.calendarTurns[scope] = turn;
@@ -315,13 +354,58 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
       ? { request: request.slice(0, 800), question: text.slice(0, 300) } : null;
     await store.change(state => {
       if (state.calendarTurns?.[scope] !== turnId) return;
-      for (const [key, turn] of Object.entries(state.conversations)) if (turn.expiresAt <= at) delete state.conversations[key];
+      for (const [key, turn] of Object.entries(state.conversations)) {
+        if (turn.expiresAt <= at && !(turn.checklist?.expiresAt > at) && !(turn.checklistChoice?.expiresAt > at)) delete state.conversations[key];
+      }
       if (refs.length || clarification) {
-        state.conversations[scope] = { refs, clarification, expiresAt: expires(at, 15) };
+        state.conversations[scope] = { ...state.conversations[scope], refs, clarification, expiresAt: expires(at, 15) };
       } else if (state.conversations[scope]?.clarification) {
         state.conversations[scope].clarification = null;
       }
     });
+  }
+
+  async function performChecklists(actions, scope, turnId, request, publish, options = {}) {
+    const gatedActions = actions.some(checklistGated);
+    if (gatedActions && actions.some(action => !checklistGated(action))) {
+      return 'Request checklist deletions or bulk item removal separately so the targets can be reviewed.';
+    }
+    try {
+      const result = await store.change(state => {
+        if (state.calendarTurns?.[scope] !== turnId) return { text: 'A newer request replaced this checklist action.' };
+        const at = now();
+        if (gatedActions) {
+          const preview = runChecklistActions(structuredClone(state), actions, scope, at, { preview: true });
+          if (!preview.changes.length) return { text: preview.text };
+          const code = randomBytes(4).toString('hex');
+          state.confirmations[scope] = { code, items: [{ action: actions[0], checklistPreview: preview }], expiresAt: expires(at, 10) };
+          return { text: approvalReply(code, [preview.text.replaceAll('🗑 Removed ', 'Remove ')
+            .replace(/\nRestore or undo available\./gu, '')]) };
+        }
+        const updated = runChecklistActions(state, actions, scope, at, options);
+        if (state.conversations[scope]) {
+          state.conversations[scope].clarification = null;
+          delete state.conversations[scope].checklistChoice;
+        }
+        return updated;
+      });
+      publish(result);
+      return result.text;
+    } catch (error) {
+      if (error instanceof ChecklistChoice) {
+        const saved = await store.change(state => {
+          if (state.calendarTurns?.[scope] !== turnId) return false;
+          const expiresAt = expires(now(), 10);
+          const turn = state.conversations[scope] ??= { refs: [], expiresAt };
+          turn.checklistChoice = { actions, index: error.index, field: error.field, choices: error.choices, expiresAt };
+          return true;
+        });
+        return saved ? error.message : 'A newer request replaced this checklist choice.';
+      }
+      if (error.code || /assistant state is unreadable|assistant already holds/i.test(error.message)) return safeMessage(error);
+      if (error.message.includes('?')) await rememberTurn(scope, turnId, request, { actions: [] }, error.message, now(), ['checklists']);
+      return error.message;
+    }
   }
 
   async function performDelegation(action, origin, scope, turnId) {
@@ -363,7 +447,7 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
     return accepted ? approvalReply(code, [proposal.description]) : 'A newer request replaced this preview. Ask for a fresh preview.';
   }
 
-  const interpret = async (message, origin, scope, turnId) => {
+  const interpret = async (message, origin, scope, turnId, publish) => {
     if (typeof message !== 'string' || !message.trim() || message.length > 4000) {
       await beginProtectedTurn(scope, turnId);
       return 'Send a text request of up to 4,000 characters.';
@@ -389,6 +473,27 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
     if (delegationAction) return performDelegation(delegationAction, origin, scope, turnId);
     if (coordination) return performCoordination(coordination, origin, scope, turnId);
     const snapshot = await store.read();
+    const choice = snapshot.conversations[scope]?.checklistChoice;
+    if (choice) {
+      if (choice.expiresAt > at && /^\d+$/.test(request) && !choice.choices[Number(request) - 1]) {
+        return 'Choose a number from 1 to ' + choice.choices.length + '.';
+      }
+      const cleared = await store.change(state => {
+        if (state.calendarTurns?.[scope] !== turnId) return false;
+        delete state.conversations[scope]?.checklistChoice;
+        return true;
+      });
+      if (!cleared) return 'A newer request replaced this checklist choice.';
+      const selected = choice.expiresAt > at && (/^[1-8]$/.test(request) ? choice.choices[Number(request) - 1]
+        : choice.choices.find(option => option.id === request.toLowerCase()));
+      if (selected) {
+        const actions = choice.actions;
+        const [field, itemIndex] = choice.field;
+        if (itemIndex === undefined) actions[choice.index][field] = selected.id;
+        else actions[choice.index][field][itemIndex] = selected.id;
+        return performChecklists(actions, scope, turnId, request, publish);
+      }
+    }
     if (/^(?:confirm|approve|yes|decline)$/i.test(request)) {
       if (interrupted) return 'Ask for a fresh ' + interrupted + ' preview, then use its exact confirmation code in your next message.';
       if (snapshot.confirmations[scope]) return 'Use the exact confirmation or decline code shown in the proposal.';
@@ -403,7 +508,8 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
       .sort((a, b) => b.finishedAt.localeCompare(a.finishedAt))[0];
     const requestInput = { ownerRequest: request, now: localTime(at), timezone: TIMEZONE };
     const input = { ...requestInput, previous: previous?.clarification ?? null,
-      recentRecords: refs, recentReminderId: notification?.subject ?? null };
+      recentRecords: refs, recentReminderId: notification?.subject ?? null,
+      checklistContext: checklistContext(snapshot, scope, at, null) };
     let plan;
     let skills;
     try {
@@ -419,6 +525,7 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
         if (skills.includes('research')) records.researchSchedules = researchContext(current);
         if (skills.includes('travel')) records.trips = travelContext(current, route.query);
         planningInput = { ...input, records };
+        if (skills.includes('checklists')) planningInput.checklistContext = checklistContext(current, scope, at, route.query, true);
       }
       plan = validatePlan(await provider.plan(skills, instructions, planningInput), skills);
       if ((plan.message && containsSensitive(plan.message))
@@ -429,10 +536,14 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
       return 'I could not interpret that request. Please retry or check the Codex login and connection.';
     }
     if (!plan.actions.length) {
-      const reply = plan.message?.trim() || 'Could you tell me what you’d like me to do?';
+      const fallback = skills.includes('checklists') ? 'Which checklist or checklist action should I use?' : 'Could you tell me what you’d like me to do?';
+      const reply = skills.includes('checklists') && !plan.message?.trim().endsWith('?') ? fallback : plan.message?.trim() || fallback;
       await rememberTurn(scope, turnId, request, plan, reply, at, skills);
       return reply;
     }
+
+    if (plan.actions.every(checklistAction)) return performChecklists(plan.actions, scope, turnId, request, publish);
+    if (plan.actions.some(checklistGated)) return 'Request checklist deletions or bulk item removal separately so the targets can be reviewed.';
 
     const emailProposal = plan.actions.some(action => emailGated.has(action.op));
     if (emailProposal && plan.actions.length !== 1) return 'Request one Gmail send or email capture at a time so it can be reviewed separately.';
@@ -452,7 +563,7 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
     if ((travelResearchAction || travelProposal) && plan.actions.length !== 1) return 'Request travel research or a provider action review separately.';
     if (travelResearchAction && !research) return 'Public travel research is unavailable in this session.';
     // Routine claims and confirmed workflow changes are already serialized under the store lock.
-    const mayChange = !routineAction && !workflowProposal && !watchProposal && plan.actions.some(action =>
+    const mayChange = !routineAction && !workflowProposal && !watchProposal && plan.actions.some(action => !checklistAction(action) &&
       action.op !== watchList && !reading.has(action.op) && !emailReadOnly(action)
       && action.op !== 'calendar.retry' && !calendarReads.has(action.op));
     if (mayChange && !await claimMutation(request, origin, at)) {
@@ -462,8 +573,15 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
     const standaloneBriefing = plan.actions.length === 1 && skills.length === 1 && skills[0] === 'briefing';
     const prepared = [];
     const replies = [];
-    for (const action of plan.actions) {
+    for (let index = 0; index < plan.actions.length; index++) {
+      const action = plan.actions[index];
       try {
+        if (checklistAction(action)) {
+          const batch = [action];
+          while (index + 1 < plan.actions.length && checklistAction(plan.actions[index + 1])) batch.push(plan.actions[++index]);
+          replies.push(await performChecklists(batch, scope, turnId, request, publish));
+          continue;
+        }
         if (!gated.has(action.op) && !isWeeklyWorkflowChange(action)) {
           replies.push(await perform(action, { at: now(), origin, scope, request, standaloneBriefing, turnId }));
           continue;
@@ -480,6 +598,7 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
         } else {
           replies.push(error.message || safeMessage(error));
         }
+        if (plan.actions.slice(index + 1).some(checklistAction)) break;
       }
     }
     if (prepared.length || protectedProposal) {
@@ -513,14 +632,30 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
   };
 
   return {
-    async reply(message, origin = LOCAL) {
+    async reply(message, origin = LOCAL, publish = () => {}) {
       const scope = scopeKey(origin);
       const command = typeof message === 'string' && message.length <= 4000
         && /^(confirm|decline)\s+([a-f0-9]{8})$/i.exec(message.trim());
-      if (command) return confirm(command, origin, scope);
+      if (command) return confirm(command, origin, scope, publish);
       const turnId = randomBytes(12).toString('hex');
       try {
-        return await interpret(message, origin, scope, turnId);
+        return await interpret(message, origin, scope, turnId, publish);
+      } finally {
+        await store.change(state => {
+          if (state.calendarTurns?.[scope] === turnId) delete state.calendarTurns[scope];
+        }).catch(() => {});
+      }
+    },
+    async checklistButton(command, origin, publish) {
+      if (origin.channel !== 'telegram') throw new Error('Checklist buttons are available in private Telegram.');
+      const scope = scopeKey(origin);
+      const turnId = randomBytes(12).toString('hex');
+      const button = /^(view):(list-[a-f0-9]{16})$|^(undo):(undo-[a-f0-9]{16})$/.exec(command);
+      if (!button) throw new Error('This checklist button is unavailable.');
+      try {
+        await beginProtectedTurn(scope, turnId);
+        const action = button[1] ? { op: 'checklist.show', checklist: button[2], parent: null } : { op: 'checklist.undo' };
+        return await performChecklists([action], scope, turnId, '', publish, { expectedUndo: button[4] });
       } finally {
         await store.change(state => {
           if (state.calendarTurns?.[scope] === turnId) delete state.calendarTurns[scope];

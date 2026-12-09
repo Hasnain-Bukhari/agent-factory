@@ -150,12 +150,21 @@ export function createTelegramClient({ credential, fetchImpl = fetch, enrollment
     },
     async poll(cursor, signal) {
       // A short poll without an offset leaves the queue and any long poll in place.
-      const query = enrollment ? { timeout: 0 } : { ...(cursor != null ? { offset: cursor } : {}), timeout: 20, allowed_updates: ['message'] };
+      const query = enrollment ? { timeout: 0 }
+        : { ...(cursor != null ? { offset: cursor } : {}), timeout: 20, allowed_updates: ['message', 'callback_query'] };
       const result = await request('getUpdates', query, { signal });
       if (!Array.isArray(result)) throw new Error('Invalid Telegram poll result.');
       const updates = result.filter(update => Number.isSafeInteger(update?.update_id) && update.update_id >= 0 && update.update_id < Number.MAX_SAFE_INTEGER)
         .sort((a, b) => a.update_id - b.update_id);
       const messages = updates.flatMap(update => {
+        const callback = update.callback_query;
+        if (!enrollment && callback?.message?.chat?.type === 'private' && callback.from?.is_bot === false
+          && safeTelegramId(callback.from.id) && callback.from.id === callback.message.chat.id
+          && typeof callback.id === 'string' && callback.id.length > 0 && callback.id.length <= 240
+          && typeof callback.data === 'string'
+          && /^(?:view:list|undo:undo)-[a-f0-9]{16}$/.test(callback.data)) {
+          return [{ ownerId: String(callback.from.id), id: 'callback:' + callback.id, callbackId: callback.id, button: callback.data }];
+        }
         const message = update.message;
         if (message?.chat?.type !== 'private' || message.from?.is_bot || message.sender_chat
           || !Number.isSafeInteger(message.chat.id) || message.chat.id !== message.from?.id || typeof message.text !== 'string'
@@ -169,8 +178,12 @@ export function createTelegramClient({ credential, fetchImpl = fetch, enrollment
       });
       return { messages, cursor: updates.length ? updates.at(-1).update_id + 1 : cursor };
     },
-    async send(ownerId, text, _replyTo, delivery = false) {
-      const saved = await request('sendMessage', { chat_id: ownerId, text, link_preview_options: { is_disabled: true } }, { delivery });
+    async acknowledgeButton(callbackId) {
+      await request('answerCallbackQuery', { callback_query_id: callbackId });
+    },
+    async send(ownerId, text, _replyTo, delivery = false, buttons = []) {
+      const saved = await request('sendMessage', { chat_id: ownerId, text, link_preview_options: { is_disabled: true },
+        ...(buttons.length ? { reply_markup: { inline_keyboard: [buttons] } } : {}) }, { delivery });
       if (!Number.isSafeInteger(saved?.message_id) || saved.message_id <= 0 || String(saved?.chat?.id) !== ownerId) {
         throw new Error('Telegram did not return a message receipt for the private owner.');
       }
@@ -262,7 +275,15 @@ function transport(state, key) {
 function replyChunks(text) {
   const points = [...text];
   const messages = [];
-  for (let i = 0; i < points.length; i += 1800) messages.push(points.slice(i, i + 1800).join(''));
+  let start = 0;
+  while (start < points.length) {
+    const end = Math.min(start + 1800, points.length);
+    const lines = points.slice(start, end);
+    const breakAfter = end === points.length ? -1 : lines.lastIndexOf('\n');
+    const length = breakAfter > 0 ? breakAfter + 1 : lines.length;
+    messages.push(lines.slice(0, length).join('').trimEnd());
+    start += length;
+  }
   return messages;
 }
 
@@ -275,7 +296,8 @@ export async function pollOnce({ store, agent, channel, owner, client, signal, c
   const batch = await client.poll(cursor, signal);
   for (const message of batch.messages) {
     if (signal?.aborted) return;
-    if (message.ownerId !== owner || typeof message.text !== 'string' || !message.text.trim()
+    const button = channel === 'telegram' && typeof message.button === 'string' && typeof message.callbackId === 'string';
+    if (message.ownerId !== owner || (!button && (typeof message.text !== 'string' || !message.text.trim()))
       || typeof message.id !== 'string' || !message.id || message.id.length > 256) continue;
     const key = digest(message.id);
     const at = clock().toISOString();
@@ -293,8 +315,20 @@ export async function pollOnce({ store, agent, channel, owner, client, signal, c
     if (!claimed) continue;
     let outcome = 'processed';
     try {
-      const reply = await agent.reply(message.text, { channel, ownerId: owner });
-      for (const [index, chunk] of replyChunks(reply).entries()) await client.send(owner, chunk, index === 0 ? message.id : undefined);
+      const origin = { channel, ownerId: owner };
+      let buttons = [];
+      const publish = result => {
+        if (channel !== 'telegram') return;
+        if (result.list) buttons.push({ text: 'View checklist', callback_data: 'view:' + result.list });
+        if (result.undo) buttons.push({ text: 'Undo', callback_data: 'undo:' + result.undo });
+        buttons = buttons.slice(-2);
+      };
+      if (button) await client.acknowledgeButton(message.callbackId).catch(() => {});
+      const reply = button ? await agent.checklistButton(message.button, origin, publish) : await agent.reply(message.text, origin, publish);
+      const chunks = replyChunks(reply);
+      for (const [index, chunk] of chunks.entries()) {
+        await client.send(owner, chunk, !button && index === 0 ? message.id : undefined, false, index === chunks.length - 1 ? buttons : []);
+      }
     } catch {
       outcome = 'unverified';
     }

@@ -100,7 +100,7 @@ test('Telegram setup rejects conflicting sender claims and codes replayed from a
 
 test('Telegram runtime ignores pairing codes and keeps ordinary update cursors', async () => {
   const client = createTelegramClient({ credential: token, fetchImpl: async (_url, request) => {
-    assert.deepEqual(JSON.parse(request.body), { offset: 5, timeout: 20, allowed_updates: ['message'] });
+    assert.deepEqual(JSON.parse(request.body), { offset: 5, timeout: 20, allowed_updates: ['message', 'callback_query'] });
     return ok([update(5, 'Link PA ' + 'd'.repeat(32)), update(6, 'Show my tasks')]);
   } });
   const batch = await client.poll(5);

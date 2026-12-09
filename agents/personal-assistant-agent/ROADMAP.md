@@ -76,6 +76,14 @@ Telegram and WhatsApp can start or stop independently in one background worker. 
 - **Status** · Phase 1 and Session 2.5 task summaries Validated with fixtures. Proactive planning is Planned.
 - **Outstanding limitations** · Evening completion includes recurring occurrences retained in recent task history. Proactive rescheduling suggestions remain separate work.
 
+#### Checklist management · 2026-12-09
+
+Named and standalone checklists use the existing JSON store. Each checklist and entry has a stable ID. Trips, tasks, projects saved as tasks and obligations use the same parent reference and progress format. Legacy dated preparation tasks keep their deadlines and reminders and appear as linked entries. Explicit preparation links are imported once. Task trees with uncertain placement are surfaced for owner-directed adoption.
+
+The planner now selects checklist actions separately from task and trip preparation. The runtime resolves explicit names and IDs before falling back to conversation focus, persists numbered choices by origin and applies checklist batches under the state lock. Deletion previews pin the saved targets. Deleted lists can be restored. Undo compares affected records before reverting the last supported checklist change in a conversation.
+
+Validated with isolated Codex conversations, three fresh CLI processes sharing a fixture store, all 162 tests and 12 skill frontmatters. Synthetic Telegram and WhatsApp transports verified reply formatting and Telegram's **View checklist** and **Undo** buttons. Live message delivery was outside checklist validation.
+
 ### 3. Reminders and notifications
 
 - **Purpose** · Deliver timely prompts for personal obligations.

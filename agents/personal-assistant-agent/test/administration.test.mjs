@@ -65,7 +65,7 @@ test('a Bangkok expiry can generate a persistent checklist and deliver one priva
     assert.deepEqual(input.recentRecords.find(record => record.id === id), { id, title: 'Passport' });
     assert.deepEqual(input.records.obligations, [{ id, title: 'Passport', kind: 'passport', due: '2027-02-05', status: 'active' }]);
     return { actions: [prepare(id)], message: null };
-  }, { query: 'passport' }), /Added preparation tasks\.[\s\S]*Preparation checklist[\s\S]*Gather renewal materials/);
+  }, { query: 'passport' }), /Added preparation tasks\.[\s\S]*📋 Preparation — 0\/3[\s\S]*Gather renewal materials/);
   const first = (await s.store.read()).tasks[0];
   assert.match(await s.request('Finish the first preparation task', { op: 'task.complete', id: first.id }, { skills: ['tasks'] }), /Completed task/);
   assert.match(await s.request('Prepare for the same passport expiry again', prepare(id)), /already on this checklist/);

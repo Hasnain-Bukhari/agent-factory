@@ -1,3 +1,4 @@
+import { addPreparationChecklist, formatParentChecklists } from './checklist-data.mjs';
 import { administrationLabel, containsSensitive, id, matchRecords, resolveRecord, taskLine, writeTask } from './records.mjs';
 import { researchSpec } from './research.mjs';
 import { addHistory } from './storage.mjs';
@@ -19,7 +20,8 @@ const defaultSteps = ['Verify entry requirements with the destination authority'
   'Review accommodation and cancellation deadlines', 'Plan airport and ground transport'];
 const normalize = value => value.normalize('NFKC').toLowerCase().trim().replace(/\s+/gu, ' ');
 export const travelTrips = state => state.trips ?? [];
-const tripLine = trip => `${trip.title} · ${trip.destination} · ${trip.start} to ${trip.end} · ${trip.status} [${trip.id}]`;
+const tripLine = trip => [trip.title, trip.destination, trip.start && (trip.end ? trip.start + ' to ' + trip.end : trip.start),
+  trip.status + ' [' + trip.id + ']'].filter(Boolean).join(' · ');
 
 function plain(value) {
   const text = value?.trim();
@@ -46,35 +48,41 @@ const itemLine = item => `- ${kinds[item.kind]} · ${item.title}` + (item.start 
   + (item.end ? ` to ${item.end.replace('T', ' ')}` : '') + ` · ${item.status === 'planned' ? 'planned' : 'owner-reported ' + item.status}`
   + (item.reference ? ` · Reference label ${item.reference}` : '') + ` [${item.id}]`;
 
-function showTrip(state, trip) {
-  const checklist = state.tasks.filter(task => task.preparation?.trip === trip.id || trip.links.includes(task.id));
+function showTrip(state, trip, includeHistory = false) {
+  const tasks = state.tasks.filter(task => trip.links.includes(task.id) && task.preparation?.trip !== trip.id);
   const notes = state.notes.filter(note => !note.archived && trip.links.includes(note.id));
   const obligations = (state.obligations ?? []).filter(record => trip.links.includes(record.id));
   const linked = [...notes.map(note => `- Note · ${note.title} [${note.id}]`),
     ...obligations.map(record => `- ${record.title} · ${record.due} · ${record.status} [${record.id}]`)];
-  const history = trip.history.slice(-8).reverse().map(({ at, detail }) => '- ' + localTime(at).replace('T', ' ') + ' · ' + detail);
+  const history = includeHistory ? trip.history.slice(-8).reverse()
+    .map(({ at, detail }) => '- ' + localTime(at).replace('T', ' ') + ' · ' + detail) : [];
   const itinerary = trip.items.toSorted((left, right) => (left.start ?? '~').localeCompare(right.start ?? '~'));
-  return [tripLine(trip), 'Itinerary (Bangkok time)\n' + (itinerary.map(itemLine).join('\n') || 'No items recorded.'),
-    'Preparation checklist (Bangkok time)\n' + (checklist.map(taskLine).join('\n') || 'No tasks linked.'),
-    linked.length && 'Linked records\n' + linked.join('\n'), 'Recent history (Bangkok time)\n' + history.join('\n')].filter(Boolean).join('\n\n');
+  return ['✈️ ' + tripLine(trip), itinerary.length && 'Itinerary (Bangkok time)\n' + itinerary.map(itemLine).join('\n'),
+    tasks.length && 'Linked tasks\n' + tasks.map(taskLine).join('\n'), formatParentChecklists(state, trip.id),
+    linked.length && 'Linked records\n' + linked.join('\n'), history.length && 'Recent history (Bangkok time)\n' + history.join('\n')].filter(Boolean).join('\n\n');
 }
 
-function saveTrip(state, current, action, at) {
+function saveTrip(state, current, action, at, onRecord) {
   const title = plain(action.title ?? current?.title);
-  const destination = plain(action.destination ?? current?.destination);
-  const start = action.start ?? current?.start;
-  const end = action.end ?? current?.end;
+  const place = action.destination ?? current?.destination;
+  const destination = place == null ? null : plain(place);
+  const start = action.start ?? current?.start ?? null;
+  const end = action.end ?? current?.end ?? null;
   dates(start, end);
   const status = action.status ?? current?.status ?? 'active';
   const fields = { title, destination, start, end, status };
   const duplicate = travelTrips(state).find(trip => trip.id !== current?.id && normalize(trip.title) === normalize(title)
-    && normalize(trip.destination) === normalize(destination) && trip.start === start && trip.end === end);
-  if (duplicate) return 'Already recorded · ' + tripLine(duplicate);
+    && normalize(trip.destination ?? '') === normalize(destination ?? '') && trip.start === start && trip.end === end);
+  if (duplicate) {
+    onRecord?.(duplicate.id);
+    return 'Already recorded · ' + tripLine(duplicate);
+  }
   if (current && Object.entries(fields).every(([key, value]) => current[key] === value)) return 'Already current · ' + tripLine(current);
   const trip = current ?? { id: id('trip'), items: [], links: [], history: [] };
   Object.assign(trip, fields);
   if (!current) (state.trips ??= []).push(trip);
-  recordChange(state, trip, action.op, at, `${current ? 'Updated' : 'Created'} trip · ${destination} · ${start} to ${end} · ${status}`);
+  onRecord?.(trip.id);
+  recordChange(state, trip, action.op, at, (current ? 'Updated' : 'Created') + ' trip · ' + tripLine(trip));
   return (current ? 'Updated trip · ' : 'Added trip · ') + tripLine(trip);
 }
 
@@ -114,9 +122,11 @@ function prepare(state, trip, steps, at) {
     if (!used.has(key)) additions.set(key, { title, due: step.due });
   }
   if (existing.length + additions.size > 8) throw new Error('A trip can have up to eight generated preparation tasks.');
+  const previous = state.tasks.length;
   for (const [key, step] of additions) {
     writeTask(state, { op: 'task.create', ...step, priority: null, category: 'travel', parent: null, repeat: null }, at, { trip: trip.id, key });
   }
+  addPreparationChecklist(state, trip.id, state.tasks.slice(previous), { requireOpen: true });
   if (additions.size) recordChange(state, trip, 'travel.prepare', at, `Added ${additions.size} preparation task(s)`);
   return (additions.size ? 'Added preparation tasks.' : 'Those tasks are already on the checklist.') + '\n\n' + showTrip(state, trip);
 }
@@ -131,7 +141,7 @@ export function travelContext(state, query) {
 function showTripDecisions(state, selector, at) {
   const trips = travelTrips(state);
   const candidates = selector ? [resolveRecord(trips, selector)]
-    : trips.filter(trip => trip.status === 'active' && trip.end >= dateKey(at)).sort((a, b) => a.start.localeCompare(b.start));
+    : trips.filter(trip => trip.status === 'active' && (trip.end ?? trip.start) >= dateKey(at)).sort((a, b) => a.start.localeCompare(b.start));
   if (!candidates.length) return 'No current or upcoming trip is recorded.';
   if (candidates.length > 1) return 'Which trip do you mean?\n' + candidates.slice(0, 5).map(trip => '- ' + tripLine(trip)).join('\n');
   const [trip] = candidates;
@@ -141,16 +151,17 @@ function showTripDecisions(state, selector, at) {
     '- ' + note.title + ' [' + note.id + ']\n  ' + note.body.slice(0, 250)).join('\n') : 'No confirmed decisions are linked to this trip.');
 }
 
-export function travelAction(state, action, at) {
+export function travelAction(state, action, at, onRecord) {
   if (action.op === 'travel.list') {
     const trips = travelTrips(state).filter(trip => action.status === 'all' || trip.status === action.status);
     return matchTrips(trips, action.query).map(trip => '- ' + tripLine(trip)).join('\n')
       || 'No matching trips.';
   }
-  if (action.op === 'travel.create') return saveTrip(state, null, action, at);
+  if (action.op === 'travel.create') return saveTrip(state, null, action, at, onRecord);
   if (action.op === 'travel.decisions') return showTripDecisions(state, action.id, at);
   const trip = resolveRecord(travelTrips(state), action.id);
-  if (action.op === 'travel.show') return showTrip(state, trip);
+  onRecord?.(trip.id);
+  if (action.op === 'travel.show') return showTrip(state, trip, action.history);
   if (action.op === 'travel.update') return saveTrip(state, trip, action, at);
   if (action.op === 'travel.item') return saveItem(state, trip, action, at);
   if (action.op === 'travel.prepare') return prepare(state, trip, action.steps, at);
