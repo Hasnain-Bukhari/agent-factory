@@ -1,6 +1,7 @@
 import { briefingKinds, briefingOccurrenceKey, briefingSchedules, briefingWeekdays, readBriefingSources, renderBriefing } from './briefing.mjs';
 import { prepareLink, refreshPreparationLink } from './calendar-scheduling.mjs';
 import { calendarRevision, calendarSelection, resolveCalendar } from './calendar-selection.mjs';
+import { checklistNeedsReminder } from './checklist-data.mjs';
 import { collectEmailAlerts, emailAlertCurrent, emailAlertFailure } from './email-assistant.mjs';
 import { advanceResearch, researchCutoff } from './research.mjs';
 import { matchesWorkflowDestination } from './routines.mjs';
@@ -19,6 +20,8 @@ const plusSeconds = (at, seconds) => new Date(Date.parse(at) + seconds * 1000).t
 const terminal = new Set(['sent', 'uncertain', 'failed', 'skipped']);
 const deliveryLimit = 4000;
 const sameLink = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+const reminderSchedule = record => [record.nextAt, record.anchor, record.repeat, record.task];
+const reminderCutoff = record => record?.adminLink?.cutoff ?? record?.travelLink?.target ?? record?.localEventLink?.startsAt;
 
 function briefingDue(kind, schedule, date, at) {
   if (dateKey(at) !== date) return false;
@@ -135,9 +138,8 @@ export function createScheduler({ store, calendar, gmail, research, send, clock 
     return ready;
   }
 
-  const prepText = record => 'Reminder · ' + record.title + ' · Event starts ' + displayTime(record.eventLink.startsAt)
-    + ' (Bangkok) [' + record.id + ']';
-  const reminderText = record => 'Reminder · ' + record.title + ' [' + record.id + ']';
+  const prepText = record => 'Reminder · ' + record.title + ' · Event starts ' + displayTime(record.eventLink.startsAt) + ' (Bangkok)';
+  const reminderText = record => 'Reminder · ' + record.title;
 
   async function claimReminder(at, verifiedPreparation) {
     const snapshot = await store.read();
@@ -145,25 +147,28 @@ export function createScheduler({ store, calendar, gmail, research, send, clock 
       const observed = verifiedPreparation.get(id);
       return observed?.revision === calendarRevision(state.settings) && sameLink(link, observed.link);
     };
-    const due = (state, record) => record.status === 'pending' && record.nextAt <= at
+    const expiredReminder = (state, record) => reminderCutoff(record) && reminderCutoff(record) <= at
+      || record.checklist && !checklistNeedsReminder(state, record.checklist);
+    const due = (state, record) => record.status === 'pending' && record.nextAt <= at && !expiredReminder(state, record)
       && (!record.eventLink || verified(state, record.id, record.eventLink));
-    if (!snapshot.reminders.some(record => record.status === 'pending' && record.adminLink?.cutoff <= at)
+    if (!snapshot.reminders.some(record => record.status === 'pending' && expiredReminder(snapshot, record))
       && !(available(snapshot.settings.destination) && snapshot.reminders.some(record => due(snapshot, record)))
       && !Object.values(snapshot.deliveries).some(job => terminal.has(job.status) && job.createdAt < plusSeconds(at, -31 * 86400)
         || job.status === 'retry' && !job.emailLink && !['research', 'watch'].includes(job.kind))) return null;
     return store.change(state => {
       const recipient = state.settings.destination;
       for (const record of state.reminders) {
-        if (record.status !== 'pending' || !record.adminLink || record.adminLink.cutoff > at) continue;
+        if (record.status !== 'pending' || !expiredReminder(state, record)) continue;
         record.status = 'cancelled';
         record.updatedAt = at;
-        addHistory(state, at, 'admin.reminder_expired', record.id);
+        addHistory(state, at, record.adminLink ? 'admin.reminder_expired' : 'reminder.expired-on-source-close', record.id);
       }
       for (const job of Object.values(state.deliveries)) {
         if (terminal.has(job.status) && job.createdAt < plusSeconds(at, -31 * 86400)) delete state.deliveries[job.key];
         if (job.status !== 'retry' || job.emailLink || ['research', 'watch'].includes(job.kind)) continue;
         const record = job.kind === 'reminder' ? state.reminders.find(item => item.id === job.subject) : null;
         const stopped = (record && (['cancelled', 'waiting'].includes(record.status) || record.updatedAt !== job.createdAt))
+          || (record && (expiredReminder(state, record) || job.reminderSchedule && !sameLink(job.reminderSchedule, reminderSchedule(record))))
           || (job.adminLink && (!sameLink(job.adminLink, record?.adminLink) || job.adminLink.cutoff <= at))
           || (job.eventLink && !sameLink(job.eventLink, record?.eventLink));
         const expired = job.kind === 'briefing' && !briefingCurrent(state, job, at);
@@ -193,6 +198,7 @@ export function createScheduler({ store, calendar, gmail, research, send, clock 
       record.updatedAt = at;
       if (Object.hasOwn(state.deliveries, key)) return null;
       const job = stamp(recipient, key, 'reminder', record.id, record.eventLink ? prepText(record) : reminderText(record), at);
+      job.reminderSchedule = reminderSchedule(record);
       if (record.eventLink) Object.assign(job, { eventLink: record.eventLink, calendarRevision: calendarRevision(state.settings) });
       if (record.adminLink) job.adminLink = record.adminLink;
       state.deliveries[key] = job;
@@ -443,6 +449,9 @@ export function createScheduler({ store, calendar, gmail, research, send, clock 
       && calendarRevision(snapshot.settings) === (job.calendarRevision ?? null));
     const reminderCurrent = job.kind !== 'reminder' || (record && record.updatedAt === job.createdAt
       && record.status === (record.repeat ? 'pending' : 'fired')
+      && (!job.reminderSchedule || sameLink(job.reminderSchedule, reminderSchedule(record)))
+      && (!reminderCutoff(record) || reminderCutoff(record) > now())
+      && (!record.checklist || checklistNeedsReminder(snapshot, record.checklist))
       && (!record.task || snapshot.tasks.some(task => task.id === record.task && task.status === 'pending'))
       && (!job.adminLink || sameLink(job.adminLink, record.adminLink) && job.adminLink.cutoff > now())
       && (!job.eventLink || sameLink(job.eventLink, record.eventLink) && job.eventLink.startsAt > now()));

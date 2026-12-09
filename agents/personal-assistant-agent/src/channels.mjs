@@ -287,6 +287,8 @@ function replyChunks(text) {
   return messages;
 }
 
+const privateReply = reply => reply.replace(/ \[(?:(?:task|note|rem|adm|trip|leg|list|item|evt|section)-[a-f0-9]{16}|(?:event|series):[^\]\r\n]{1,1100})\]/gu, '');
+
 export async function pollOnce({ store, agent, channel, owner, client, signal, clock = () => new Date() }) {
   if (!isOwner[channel]?.(owner)) throw new Error('Invalid configured channel owner.');
   const identity = channel + ':' + owner;
@@ -325,7 +327,7 @@ export async function pollOnce({ store, agent, channel, owner, client, signal, c
       };
       if (button) await client.acknowledgeButton(message.callbackId).catch(() => {});
       const reply = button ? await agent.checklistButton(message.button, origin, publish) : await agent.reply(message.text, origin, publish);
-      const chunks = replyChunks(reply);
+      const chunks = replyChunks(privateReply(reply));
       for (const [index, chunk] of chunks.entries()) {
         await client.send(owner, chunk, !button && index === 0 ? message.id : undefined, false, index === chunks.length - 1 ? buttons : []);
       }

@@ -210,19 +210,16 @@ test('legacy storage supports concurrent tracking and preparation without duplic
   assert.equal(state.tasks.length, 3);
 });
 
-test('cancelling only an advance reminder requires approval in the originating conversation', async t => {
+test('cancelling an advance reminder leaves its obligation active', async t => {
   const s = await scenario(t);
   await s.destination();
   await s.request('Track a fixture visa', track({ kind: 'visa' }));
   const [{ id }] = (await s.store.read()).reminders;
   const request = 'Cancel the visa advance reminder';
   s.register(request, { op: 'reminder.cancel', id }, { skills: ['reminders'] });
-  const preview = await s.agent().reply(request, owner);
-  const command = preview.match(/confirm [a-f0-9]{8}/)?.[0];
-  assert.ok(command, preview);
-  assert.match(await s.agent().reply(command), /no matching active confirmation/i);
-  assert.equal((await s.store.read()).reminders[0].status, 'pending');
-  assert.match(await s.agent().reply(command, owner), /Cancelled reminder/);
+  const result = await s.agent().reply(request, owner);
+  assert.match(result, /Cancelled reminder/);
+  assert.equal((await s.store.read()).reminders[0].status, 'cancelled');
   assert.equal((await s.store.read()).obligations[0].status, 'active');
   s.setTime('2027-01-29T02:00:00.000Z');
   const sent = [];

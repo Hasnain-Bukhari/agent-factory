@@ -3,9 +3,12 @@ import { administrationLabel, containsSensitive, id, matchRecords, resolveRecord
 import { researchSpec } from './research.mjs';
 import { addHistory } from './storage.mjs';
 import { dateKey, instant, localTime } from './time.mjs';
+import { itineraryCandidates, refreshTravelReminders, resolveItinerary, saveItineraryItem, saveTravelReminder,
+  travelItemLine, travelItemTitle, travelKey as normalize, travelKinds as kinds, travelLabel as plain } from './travel-items.mjs';
+
+export { travelMilestones, travelItemTitle } from './travel-items.mjs';
 
 export const travelReads = new Set(['travel.list', 'travel.show', 'travel.decisions', 'travel.research']);
-const kinds = { flight: 'Flight', accommodation: 'Accommodation', ground_transport: 'Ground transport' };
 const entrySources = new Map([
   ['singapore', [
     'https://www.ica.gov.sg/about-ica/news-and-publications/public-advisories/visiting-singapore',
@@ -18,23 +21,24 @@ const entrySources = new Map([
 ]);
 const defaultSteps = ['Verify entry requirements with the destination authority', 'Review flight check-in and deadlines',
   'Review accommodation and cancellation deadlines', 'Plan airport and ground transport'];
-const normalize = value => value.normalize('NFKC').toLowerCase().trim().replace(/\s+/gu, ' ');
 export const travelTrips = state => state.trips ?? [];
-const tripLine = trip => [trip.title, trip.destination, trip.start && (trip.end ? trip.start + ' to ' + trip.end : trip.start),
-  trip.status + ' [' + trip.id + ']'].filter(Boolean).join(' · ');
+function tripWindow(trip) {
+  const itineraryDates = trip.items.filter(item => item.status !== 'cancelled')
+    .flatMap(item => [item.start?.slice(0, 10), item.end?.slice(0, 10)]).filter(Boolean).sort();
+  return { first: trip.start ?? itineraryDates[0], last: trip.end ?? itineraryDates.at(-1) };
+}
 
-function plain(value) {
-  const text = value?.trim();
-  if (!text || /[\p{Cc}\p{Cf}@<>]|\b[a-z][a-z0-9+.-]*:\/\/|\b(?:booking|confirmation|reservation) (?:code|number|locator)\s*[:=]|\b\d{6,}\b/iu.test(value)
-    || containsSensitive(text)) throw new Error('Use a short description without links, contact details, or private identifiers.');
-  return text;
+function tripLine(trip) {
+  const { first, last } = tripWindow(trip);
+  const dates = first && last && first < last ? first + ' to ' + last : trip.start ?? trip.end ?? first;
+  return [trip.title, trip.destination, dates, trip.status].filter(Boolean).join(' · ');
 }
 
 function dates(start, end) {
   if (start) instant(start, true);
   if (end) instant(end, true);
   const latest = end?.length === 10 ? end + 'T23:59' : end;
-  if (latest && (!start || latest < start)) {
+  if (latest && start && latest < start) {
     throw new Error('Give a start and an end on or after the start in Bangkok time.');
   }
 }
@@ -44,21 +48,35 @@ function recordChange(state, trip, action, at, detail) {
   addHistory(state, at, action, trip.id);
 }
 
-const itemLine = item => `- ${kinds[item.kind]} · ${item.title}` + (item.start ? ` · ${item.start.replace('T', ' ')}` : '')
-  + (item.end ? ` to ${item.end.replace('T', ' ')}` : '') + ` · ${item.status === 'planned' ? 'planned' : 'owner-reported ' + item.status}`
-  + (item.reference ? ` · Reference label ${item.reference}` : '') + ` [${item.id}]`;
-
 function showTrip(state, trip, includeHistory = false) {
-  const tasks = visibleTasks(state).filter(task => trip.links.includes(task.id) && task.preparation?.trip !== trip.id);
-  const notes = state.notes.filter(note => !note.archived && trip.links.includes(note.id));
+  const belongsToTrip = record => trip.links.includes(record.id) || record.parent === trip.id || trip.items.some(item => item.id === record.parent);
+  const tasks = visibleTasks(state).filter(task => belongsToTrip(task) && task.preparation?.trip !== trip.id);
+  const notes = state.notes.filter(note => !note.archived && belongsToTrip(note));
   const obligations = (state.obligations ?? []).filter(record => trip.links.includes(record.id));
-  const linked = [...notes.map(note => `- Note · ${note.title} [${note.id}]`),
-    ...obligations.map(record => `- ${record.title} · ${record.due} · ${record.status} [${record.id}]`)];
+  const linked = [...notes.map(note => `• Note · ${note.title}`),
+    ...obligations.map(record => `• ${record.title} · ${record.due} · ${record.status}`)];
+  const reminders = state.reminders.filter(record => ['pending', 'waiting'].includes(record.status) && (belongsToTrip(record)
+    || tasks.some(task => task.id === record.task) || state.tasks.some(task => task.preparation?.trip === trip.id && task.id === record.task)));
+  const reminderRows = reminders.map(record => '• ' + record.title + ' · ' + (record.status === 'pending'
+    ? localTime(record.nextAt).replace('T', ' ') + ' (Bangkok)' : record.waitingReason ?? 'Waiting for a date'));
   const history = includeHistory ? trip.history.slice(-8).reverse()
     .map(({ at, detail }) => '- ' + localTime(at).replace('T', ' ') + ' · ' + detail) : [];
   const itinerary = trip.items.toSorted((left, right) => (left.start ?? '~').localeCompare(right.start ?? '~'));
-  return ['✈️ ' + tripLine(trip), itinerary.length && 'Itinerary (Bangkok time)\n' + itinerary.map(itemLine).join('\n'),
+  const groups = { flight: 'Flights', accommodation: 'Accommodation', ground_transport: 'Transportation', activity: 'Activities' };
+  const groupLines = Object.entries(groups).flatMap(([kind, heading]) => {
+    const items = itinerary.filter(item => item.kind === kind);
+    const rows = items.filter(item => !item.stay || !items.some(stay => stay.id === item.stay)).flatMap(item => [
+      travelItemLine(trip, item), ...items.filter(room => room.stay === item.id).map(room => '  ' + travelItemLine(trip, room))
+    ]);
+    return rows.length ? [heading + '\n' + rows.join('\n')] : [];
+  });
+  const activityLists = trip.items.filter(item => item.kind === 'activity').flatMap(item => {
+    const lists = formatParentChecklists(state, item.id);
+    return lists ? [item.title + '\n' + lists] : [];
+  });
+  return ['✈️ ' + tripLine(trip), ...groupLines,
     tasks.length && 'Linked tasks\n' + tasks.map(taskLine).join('\n'), formatParentChecklists(state, trip.id),
+    ...activityLists, reminders.length && 'Reminders\n' + reminderRows.join('\n'),
     linked.length && 'Linked records\n' + linked.join('\n'), history.length && 'Recent history (Bangkok time)\n' + history.join('\n')].filter(Boolean).join('\n\n');
 }
 
@@ -74,6 +92,7 @@ function saveTrip(state, current, action, at, onRecord) {
   const duplicate = travelTrips(state).find(trip => trip.id !== current?.id && normalize(trip.title) === normalize(title)
     && normalize(trip.destination ?? '') === normalize(destination ?? '') && trip.start === start && trip.end === end);
   if (duplicate) {
+    if (current) throw new Error('That change would duplicate “' + duplicate.title + '”.');
     onRecord?.(duplicate.id);
     return 'Already recorded · ' + tripLine(duplicate);
   }
@@ -82,32 +101,10 @@ function saveTrip(state, current, action, at, onRecord) {
   Object.assign(trip, fields);
   if (!current) (state.trips ??= []).push(trip);
   onRecord?.(trip.id);
+  const reminders = refreshTravelReminders(state, trip, at);
   recordChange(state, trip, action.op, at, (current ? 'Updated' : 'Created') + ' trip · ' + tripLine(trip));
-  return (current ? 'Updated trip · ' : 'Added trip · ') + tripLine(trip);
-}
-
-function saveItem(state, trip, action, at) {
-  const current = action.item === null ? null : trip.items.find(item => item.id === action.item);
-  if (action.item !== null && !current) throw new Error('Choose an itinerary item by its ID from this trip.');
-  const kind = action.kind ?? current?.kind;
-  if (!kind) throw new Error('Choose flight, accommodation, or ground transport.');
-  const title = plain(action.title ?? current?.title);
-  const start = action.start ?? current?.start ?? null;
-  const end = action.end ?? current?.end ?? null;
-  dates(start, end);
-  const reference = action.reference === null ? current?.reference ?? null : action.reference === '' ? null : administrationLabel(action.reference);
-  const status = action.status ?? current?.status ?? 'planned';
-  const fields = { kind, title, start, end, reference, status };
-  const duplicate = trip.items.find(item => item.id !== current?.id && Object.entries(fields).every(([key, value]) => item[key] === value));
-  if (duplicate) return 'Already in the itinerary\n' + itemLine(duplicate);
-  if (current && Object.entries(fields).every(([key, value]) => current[key] === value)) return 'Already current\n' + itemLine(current);
-  if (!current && trip.items.length >= 20) throw new Error('This itinerary has reached its 20-item limit.');
-  const item = current ?? { id: id('leg') };
-  Object.assign(item, fields);
-  if (!current) trip.items.push(item);
-  recordChange(state, trip, action.op, at, `${current ? 'Updated' : 'Added'} ${kinds[kind].toLowerCase()} · ${title} · ${status}`
-    + (start ? ' · ' + start.replace('T', ' ') : '') + (end ? ' to ' + end.replace('T', ' ') : '') + ` [${item.id}]`);
-  return 'Saved to the local itinerary\n' + itemLine(item);
+  return (current ? 'Updated trip · ' : 'Added trip · ') + tripLine(trip)
+    + (reminders ? '\nUpdated ' + reminders + ' linked reminder' + (reminders > 1 ? 's.' : '.') : '');
 }
 
 function prepare(state, trip, steps, at) {
@@ -133,25 +130,49 @@ function prepare(state, trip, steps, at) {
 
 const matchTrips = (trips, query, limit) => matchRecords(trips.toReversed().map(trip => ({ ...trip, category: trip.destination })), query, limit);
 
-export function travelContext(state, query) {
-  return matchTrips(travelTrips(state), query, 5).map(({ id, title, destination, start, end, status, items }) =>
-    ({ id, title, destination, start, end, status, items: items.map(({ id, title, kind, status }) => ({ id, title, kind, status })) }));
+export function travelContext(state, query, focusedTrip) {
+  const trips = travelTrips(state).filter(trip => !containsSensitive(trip.title));
+  const matched = query?.trim() ? matchTrips(trips, query, 5).map(trip => trip.id) : [];
+  const itemMatches = query?.trim() ? matchRecords(trips.flatMap(trip => trip.items.map(item => ({ id: item.id,
+    title: travelItemTitle(trip, item), category: item.flight_number, parent: trip.id }))), query, 12).map(item => item.parent) : [];
+  const active = trips.filter(trip => trip.status === 'active').toReversed().map(trip => trip.id);
+  const ids = [...new Set([...matched, ...itemMatches, focusedTrip, ...active])];
+  return ids.map(id => trips.find(trip => trip.id === id)).filter(Boolean).slice(0, 5).map(trip => {
+    const { id, title, destination, start, end, status } = trip;
+    const items = trip.items.filter(item => !containsSensitive(travelItemTitle(trip, item)));
+    const shown = query ? [...new Set([...matchRecords(items.map(item => ({ ...item, title: travelItemTitle(trip, item) })), query, 12)
+      .map(item => items.find(entry => entry.id === item.id)), ...items.toReversed()])] : items.toReversed();
+    return { id, title, destination, start, end, status, items: shown.slice(0, 30).map(item => {
+      const { id, kind, start, end, status, period, direction, flight_number, room, stay, start_timezone, end_timezone, check_in, check_in_timezone } = item;
+      return { id, title: travelItemTitle(trip, item), kind, start, end, status, period, direction, flight_number, room, stay, check_in, check_in_timezone,
+        hotel: (trip.hotels ?? []).find(hotel => hotel.id === item.hotel)?.title, start_timezone, end_timezone };
+    }) };
+  });
 }
 
 function showTripDecisions(state, selector, at) {
   const trips = travelTrips(state);
   const candidates = selector ? [resolveRecord(trips, selector)]
-    : trips.filter(trip => trip.status === 'active' && (trip.end ?? trip.start) >= dateKey(at)).sort((a, b) => a.start.localeCompare(b.start));
+    : trips.filter(trip => trip.status === 'active').map(trip => ({ trip, ...tripWindow(trip) }))
+      .filter(window => (window.last ?? window.first) >= dateKey(at))
+      .sort((a, b) => (a.first ?? a.last).localeCompare(b.first ?? b.last)).map(window => window.trip);
   if (!candidates.length) return 'No current or upcoming trip is recorded.';
   if (candidates.length > 1) return 'Which trip do you mean?\n' + candidates.slice(0, 5).map(trip => '- ' + tripLine(trip)).join('\n');
   const [trip] = candidates;
   const decisions = state.notes.filter(note => note.kind === 'decision' && note.certainty === 'confirmed' && !note.archived
-    && trip.links.includes(note.id)).toReversed().slice(0, 5);
+    && (trip.links.includes(note.id) || note.parent === trip.id)).toReversed().slice(0, 5);
   return tripLine(trip) + '\n\n' + (decisions.length ? 'Saved trip decisions\n' + decisions.map(note =>
     '- ' + note.title + ' [' + note.id + ']\n  ' + note.body.slice(0, 250)).join('\n') : 'No confirmed decisions are linked to this trip.');
 }
 
-export function travelAction(state, action, at, onRecord) {
+export function candidateTripsForItinerary(trips, action) {
+  if ((action.op === 'travel.item' && action.item) || action.op === 'travel.reminder') {
+    return trips.filter(trip => itineraryCandidates(trip, action).length);
+  }
+  return [];
+}
+
+export function travelAction(state, action, at, onRecord, recentItineraryId) {
   if (action.op === 'travel.list') {
     const trips = travelTrips(state).filter(trip => action.status === 'all' || trip.status === action.status);
     return matchTrips(trips, action.query).map(trip => '- ' + tripLine(trip)).join('\n')
@@ -160,26 +181,29 @@ export function travelAction(state, action, at, onRecord) {
   if (action.op === 'travel.create') return saveTrip(state, null, action, at, onRecord);
   if (action.op === 'travel.decisions') return showTripDecisions(state, action.id, at);
   const trip = resolveRecord(travelTrips(state), action.id);
+  if (action.op === 'travel.item') {
+    const { item, text, changed, updated } = saveItineraryItem(state, trip, action, at, recentItineraryId);
+    onRecord?.(trip.id, item.id, item.kind);
+    if (changed) recordChange(state, trip, action.op, at, `${updated ? 'Updated' : 'Added'} ${kinds[item.kind].toLowerCase()} · ${travelItemTitle(trip, item)} · ${item.status}`);
+    return text;
+  }
+  if (action.op === 'travel.reminder') return saveTravelReminder(state, trip, action, at, recentItineraryId, onRecord);
   onRecord?.(trip.id);
   if (action.op === 'travel.show') return showTrip(state, trip, action.history);
   if (action.op === 'travel.update') return saveTrip(state, trip, action, at);
-  if (action.op === 'travel.item') return saveItem(state, trip, action, at);
   if (action.op === 'travel.prepare') return prepare(state, trip, action.steps, at);
   if (action.op !== 'travel.link') throw new Error('That travel action is unavailable.');
   const records = [...state.notes.filter(note => !note.archived), ...visibleTasks(state), ...(state.obligations ?? [])];
-  const linked = records.find(record => record.id === action.record);
-  if (!linked) throw new Error('Choose an existing note, task, or administrative obligation by its ID.');
-  if (trip.links.includes(linked.id) || linked.preparation?.trip === trip.id) return 'Already linked [' + linked.id + '].';
-  if (trip.links.length >= 12) throw new Error('This trip has reached its 12 linked-record limit.');
+  const linked = resolveRecord(records, action.record, { field: 'record', question: 'Which record should I link?' });
+  if (trip.links.includes(linked.id) || linked.preparation?.trip === trip.id || linked.parent === trip.id) return 'Already linked · ' + linked.title;
   trip.links.push(linked.id);
-  recordChange(state, trip, action.op, at, 'Linked existing record [' + linked.id + ']');
-  return `Linked [${linked.id}] to ${trip.title} [${trip.id}].`;
+  recordChange(state, trip, action.op, at, 'Linked existing record · ' + linked.title);
+  return 'Linked ' + linked.title + ' to ' + trip.title + '.';
 }
 
 export function previewTravelRequest(state, action) {
   const trip = resolveRecord(travelTrips(state), action.id);
-  const item = trip.items.find(item => item.id === action.item);
-  if (!item) throw new Error('Choose an itinerary item by its ID from this trip.');
+  const item = resolveItinerary(trip, { item: action.item });
   if (action.kind === 'cancel' && item.status !== 'booked') throw new Error('Choose an item recorded as booked.');
   if (action.kind === 'book' && item.status !== 'planned') throw new Error('Choose an item recorded as planned.');
   const details = plain(action.details);
@@ -188,8 +212,8 @@ export function previewTravelRequest(state, action) {
     throw new Error('Give the amount and currency, such as SGD 120.00.');
   }
   const verb = { book: 'Book', cancel: 'Cancel booking for', spend: 'Approve expenditure for' }[action.kind];
-  return { action: { ...action, id: trip.id, details, amount: amount ?? null },
-    description: `${verb} ${item.title} [${item.id}] on ${trip.title} [${trip.id}]. ${details}. Amount: ${amount || 'unverified'}.`
+  return { action: { ...action, id: trip.id, item: item.id, details, amount: amount ?? null },
+    description: `${verb} ${travelItemTitle(trip, item)} on ${trip.title}. ${details}. Amount: ${amount || 'unverified'}.`
       + ' Approval records your decision locally. Provider actions are unavailable.' };
 }
 

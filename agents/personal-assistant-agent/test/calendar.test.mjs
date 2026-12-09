@@ -45,6 +45,7 @@ async function fixture(t, initial = []) {
   let stale = false;
   let down = false;
   let connection = 'synthetic-consent-1';
+  let afterRead;
   const writes = [];
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
   const calendar = createCalendar({
@@ -57,7 +58,13 @@ async function fixture(t, initial = []) {
       const id = url.pathname.split('/')[6];
       const current = records.get(id);
       if (options.method === 'GET') {
-        if (id) return current ? json(current) : json({}, 404);
+        if (id) {
+          const response = current ? json(current) : json({}, 404);
+          const callback = afterRead;
+          afterRead = undefined;
+          callback?.(current);
+          return response;
+        }
         const uid = url.searchParams.get('iCalUID');
         return json({ items: [...records.values()].filter(item => uid ? item.iCalUID === uid : !item.recurrence) });
       }
@@ -111,6 +118,7 @@ async function fixture(t, initial = []) {
     }
   });
   return { agent, store, records, writes,
+    afterNextRead: callback => { afterRead = callback; },
     register: (message, action) => { requests.set(message, action); return message; },
     holdPlan(message) {
       const entered = Promise.withResolvers();
@@ -132,7 +140,8 @@ test('calendar edits resolve exact stable targets and require current same-conve
     event('second', 'Fixture check-in', '04', '10:00', '11:00')]);
   const agent = f.agent();
   const ambiguous = f.register('Rename the check-in', update('Fixture check-in', { title: 'Renamed fixture' }));
-  assert.match(await agent.reply(ambiguous), /More than one[\s\S]+event:first[\s\S]+event:second/);
+  assert.match(await agent.reply(ambiguous), /Which calendar event\?[\s\S]+1\. Fixture check-in[\s\S]+2\. Fixture check-in/);
+  assert.match(await agent.reply('2'), /Fixture check-in[\s\S]*event:second[\s\S]*title to Renamed fixture/);
   const request = f.register('Rename the first check-in', update('event:first', { title: 'Renamed fixture' }));
   const listing = f.register('Show the fixture calendar', list);
   let preview = await agent.reply(request, telegram);
@@ -196,14 +205,14 @@ test('a date-only move preserves the time and duration and updates the linked re
   const prep = f.register('Remind me an hour before the appointment', {
     op: 'calendar.prepare_reminder', ...target('event:appointment'), lead_minutes: 60
   });
-  assert.match(await agent.reply(confirmation(await agent.reply(prep))), /Scheduled preparation reminder/);
+  assert.match(await agent.reply(prep), /Scheduled preparation reminder/);
   const old = (await f.store.read()).reminders[0];
   const move = f.register('Move tomorrow’s appointment to Friday and adjust its reminder.', update('', {
     search_start: '2027-02-02', search_end: '2027-02-03', start: '2027-02-05'
   }));
   const second = event('second', 'Fixture second appointment', '02', '10:00', '11:30');
   f.records.set(second.id, second);
-  assert.match(await agent.reply(move), /More than one[\s\S]*event:second[\s\S]*event:appointment/);
+  assert.match(await agent.reply(move), /Which calendar event\?[\s\S]*1\. Fixture second appointment[\s\S]*2\. Fixture appointment/);
   f.records.delete(second.id);
   const preview = await agent.reply(move);
   assert.match(preview, /2027-02-05 23:15 to 2027-02-06 00:30[\s\S]*linked to this event will follow/);
@@ -410,12 +419,11 @@ test('event preparation uses fresh dates, survives restart and suppresses cancel
   const prep = id => ({ op: 'calendar.prepare_reminder', ...target('event:' + id), lead_minutes: 60 });
   const a = f.register('Remind me an hour before the fixture workshop', prep('move'));
   const b = f.register('Remind me an hour before the fixture appointment', prep('close'));
-  let preview = await agent.reply(a);
-  f.records.get('move').summary = 'Fixture revised workshop';
-  assert.match(await agent.reply(confirmation(preview)), /changed after preview/);
-  preview = await agent.reply(a);
-  assert.match(await agent.reply(confirmation(preview)), /Scheduled preparation reminder/);
-  assert.match(await agent.reply(confirmation(await agent.reply(b))), /Scheduled preparation reminder/);
+  f.afterNextRead(record => { record.summary = 'Fixture revised workshop'; });
+  assert.match(await agent.reply(a), /event changed while I was checking/);
+  assert.equal((await f.store.read()).reminders.length, 0);
+  assert.match(await agent.reply(a), /Scheduled preparation reminder/);
+  assert.match(await agent.reply(b), /Scheduled preparation reminder/);
   const messages = [];
   const scheduler = f.scheduler(async value => messages.push(value));
   await scheduler.tick();
@@ -449,7 +457,7 @@ test('a missing Calendar event suppresses delivery and stops polling after the g
   const prep = f.register('Prepare for the fixture appointment', {
     op: 'calendar.prepare_reminder', ...target('event:missing-later'), lead_minutes: 60
   });
-  assert.match(await agent.reply(confirmation(await agent.reply(prep))), /Scheduled preparation reminder/);
+  assert.match(await agent.reply(prep), /Scheduled preparation reminder/);
   f.records.delete('missing-later');
   const scheduler = f.scheduler(async () => assert.fail('An unverified Calendar event sent a reminder.'));
   f.setTime('2027-02-03T03:00:00.000Z');
@@ -467,7 +475,7 @@ test('a calendar-linked notification retry checks cancellation before sending ag
   await f.store.change(state => { state.settings.destination = { ...telegram }; });
   const agent = f.agent();
   const request = f.register('Prepare for the fixture appointment', { op: 'calendar.prepare_reminder', ...target('event:close'), lead_minutes: 60 });
-  await agent.reply(confirmation(await agent.reply(request)));
+  assert.match(await agent.reply(request), /Scheduled preparation reminder/);
   let sends = 0;
   const scheduler = f.scheduler(async () => {
     sends++;

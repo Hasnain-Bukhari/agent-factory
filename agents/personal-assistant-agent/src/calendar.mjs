@@ -116,7 +116,7 @@ export function createCalendar({ readCredentials, fetchImpl = fetch }) {
       const items = await pages({
         timeMin: new Date(from - padding).toISOString(), timeMax: new Date(to + padding).toISOString(),
         timeZone: TIMEZONE, singleEvents: 'true', orderBy: 'startTime', maxResults: '250',
-        fields: 'nextPageToken,items(id,summary,status,transparency,attendees(self,responseStatus),start,end,recurringEventId)'
+        fields: 'nextPageToken,items(id,summary,location,status,transparency,attendees(self,responseStatus),start,end,recurringEventId)'
       }, connection);
       return items.filter(item => item?.status !== 'cancelled' && (!busyOnly || (item?.transparency !== 'transparent'
         && !(Array.isArray(item?.attendees) && item.attendees.some(person => person?.self && person.responseStatus === 'declined')))))
@@ -181,8 +181,10 @@ function eventView(item, detailed = false) {
     throw new CalendarError('Google Calendar returned an event with unverified details.');
   }
   const title = typeof item.summary === 'string' ? item.summary.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim().replace(/\s+/g, ' ') : '';
+  const location = typeof item.location === 'string' ? item.location.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim() : '';
   return {
     id: item.id, title: title && !containsSensitive(title) ? title.slice(0, 200) : 'Untitled event',
+    ...(location && !containsSensitive(location) ? { location: location.slice(0, 200) } : {}),
     start, end, allDay, seriesId: item.recurringEventId ?? null,
     ...(detailed ? { status: item.status, etag: item.etag, recurrence: item.recurrence ?? null,
       timeZone: item.start.timeZone, marker: item.extendedProperties?.private?.personalAssistantWrite,
@@ -198,7 +200,7 @@ export function eventTiming(event) {
 }
 
 export function eventLine(event, showReference = false) {
-  return '- ' + event.title.slice(0, 200) + ' · ' + eventTiming(event)
+  return '- ' + event.title.slice(0, 200) + ' · ' + eventTiming(event) + (event.location ? ' · ' + event.location : '')
     + (showReference ? ' [event:' + (event.reference ?? event.id) + ']'
       + (event.seriesId ? ' [series:' + (event.seriesReference ?? event.seriesId) + ']' : '') : '');
 }

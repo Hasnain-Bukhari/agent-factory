@@ -2,15 +2,15 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { administrationAction, administrationContext, administrationReads } from './administration.mjs';
-import { isDailyPlanRequest, makeBriefing, makeDailyPlan, setBriefingSchedule, showBriefingSchedules } from './briefing.mjs';
+import { isDailyPlanRequest, makeAgenda, makeBriefing, makeDailyPlan, setBriefingSchedule, showBriefingSchedules } from './briefing.mjs';
 import { CalendarError } from './calendar.mjs';
-import { calendarRevision, resolveCalendar } from './calendar-selection.mjs';
+import { calendarRevision, calendarSelection, resolveCalendar } from './calendar-selection.mjs';
 import {
   applyCalendarWrite, calendarGated, calendarReads, prepareCalendar, prepareLink, prepDue, prepTitle, previewCalendarRetry,
   queueCalendarWrites, readCalendar
 } from './calendar-scheduling.mjs';
-import { checklistContext, checklistFocus, formatParentChecklists, importLegacyPreparation, setChecklistFocus } from './checklist-data.mjs';
-import { applyChecklistApproval, ChecklistChoice, checklistGated, runChecklistActions } from './checklists.mjs';
+import { checklistContext, checklistFocus, checklistNeedsReminder, checklistRecords, checklistSections, formatParentChecklists, importLegacyPreparation, setChecklistFocus } from './checklist-data.mjs';
+import { applyChecklistApproval, ChecklistChoice, checklistForReminder, checklistRemoval, revertRecentChange, runChecklistActions, runRoutineChange, significantChecklistRemoval } from './checklists.mjs';
 import { applyCoordination, coordinationApproval, formatCoordinationSchedule, formatCoordinationStatus, inspectCoordination,
   parseCoordinationRequest, previewCoordination, readCoordinationSchedule, saveCoordinationHandoff } from './coordination.mjs';
 import { checkCoordinationConflicts } from './coordination-conflicts.mjs';
@@ -18,32 +18,78 @@ import { claimDelegation, delegationApproval, delegationConnection, inspectDeleg
   prepareDelegation, refreshDelegation, submitDelegation } from './delegation.mjs';
 import { applyEmailSend, emailGated, emailReadOnly, performEmail, prepareEmail } from './email-assistant.mjs';
 import { GmailError } from './gmail.mjs';
+import { listLocalEvents, readLocalCalendar, travelCalendarSection, writeLocalCalendar } from './local-calendar.mjs';
 import { validatePlan, validateRoute } from './model.mjs';
-import { actionTarget, containsSensitive, localAction, relevantContext, resolveRecord, savePreparationReminder, visibleTasks } from './records.mjs';
+import { actionTarget, activityRecords, containsSensitive, localAction, matchRecords, RecordChoice, relevantContext, resolveRecord, savePreparationReminder, terms, visibleTasks } from './records.mjs';
 import { applyResearch, listResearch, previewResearch, researchContext, researchGated, researchReads, researchSpec } from './research.mjs';
 import { applyWeeklyWorkflow, dismissRoutine, inspectWeeklyReviewPreference, inspectWeeklyWorkflow, isWeeklyBriefingSuggestionRequest,
   isWeeklyReviewPreferenceRequest, isWeeklyWorkflowChange, previewWeeklyWorkflow, recordWeeklyBriefingRequest,
   recordWeeklyReviewFeedback, reviewRoutines, suggestWeeklyBriefingChange } from './routines.mjs';
 import { addHistory } from './storage.mjs';
-import { localTime, TIMEZONE } from './time.mjs';
-import { previewTravelRequest, recordTravelApproval, travelAction, travelContext, travelReads, travelResearch, travelTrips } from './travel.mjs';
+import { localTime, TIMEZONE, windowFor } from './time.mjs';
+import { candidateTripsForItinerary, previewTravelRequest, recordTravelApproval, travelAction, travelContext, travelReads, travelResearch, travelTrips } from './travel.mjs';
+import { itineraryTimingCorrection, resolveItinerary, resolveRequestedItinerary, travelItemTitle } from './travel-items.mjs';
 import { applyWatch, listWatches, previewWatch, watchGated, watchList } from './watches.mjs';
 
 const root = new URL('../', import.meta.url);
 const policyFile = fileURLToPath(new URL('AGENT.md', root));
 const LOCAL = Object.freeze({ channel: 'local', ownerId: 'owner' });
 const travelApproval = 'travel.request';
-const localGated = new Set(['task.cancel', 'note.delete', 'reminder.cancel', 'delivery.here']);
+const localGated = new Set(['note.delete', 'delivery.here']);
 const gated = new Set([...calendarGated, ...emailGated, ...researchGated, ...watchGated,
   travelApproval, ...localGated]);
 const reading = new Set(['identity.show', 'task.list', 'note.search', 'reminder.list', 'briefing.show', 'briefing.settings',
-  'briefing.plan', 'routine.workflow_status', ...administrationReads, ...researchReads, ...travelReads]);
+  'briefing.plan', 'briefing.agenda', 'routine.workflow_status', ...administrationReads, ...researchReads, ...travelReads]);
 export const digest = text => createHash('sha256').update(text).digest('hex');
 const expires = (at, minutes) => new Date(Date.parse(at) + minutes * 60_000).toISOString();
 const originKey = origin => origin.channel + ':' + origin.ownerId;
 const approvalReply = (code, descriptions) => 'Please approve the following within 10 minutes\n'
   + descriptions.map(description => '- ' + description).join('\n') + '\nReply with confirm ' + code + ' or decline ' + code + '.';
 const checklistAction = action => action.op.startsWith('checklist.') || ['record.delete', 'task.restore'].includes(action.op);
+const routineFields = { task: ['tasks', 'reminders'], note: ['notes'], reminder: ['reminders'], travel: ['trips', 'tasks', 'checklists', 'reminders'] };
+const referenceGroups = state => ({ task: visibleTasks(state), note: state.notes, reminder: state.reminders, trip: travelTrips(state),
+  itinerary: travelTrips(state).flatMap(trip => trip.items), calendar: state.localEvents ?? [] });
+
+function setRecordFocus(state, scope, kind, id, at) {
+  const expiresAt = expires(at, 30);
+  const turn = state.conversations[scope] ??= { refs: [], clarification: null, expiresAt };
+  (turn.focus ??= {})[kind] = { id, expiresAt };
+}
+
+function focusedRecord(state, scope, kind, at) {
+  const focus = state.conversations[scope]?.focus?.[kind];
+  return focus?.expiresAt > at ? focus.id : null;
+}
+
+function modelFocus(state, scope, at) {
+  const recordsByKind = referenceGroups(state);
+  const external = state.conversations[scope]?.focus?.externalCalendar;
+  if (external?.expiresAt > at) recordsByKind.externalCalendar = [external];
+  return Object.fromEntries(Object.entries(recordsByKind).flatMap(([kind, records]) => {
+    const current = focusedRecord(state, scope, kind, at);
+    const record = records.find(entry => entry.id === current || kind === 'calendar' && current?.startsWith(entry.id + '@'));
+    return record && !containsSensitive(record.title) ? [[kind, { id: record.id, title: record.title, due: record.due,
+      start: record.start, end: record.end, nextAt: record.nextAt, status: record.status }]] : [];
+  }));
+}
+
+const implicitReference = value => !value?.trim() || /^(?:it|that|this)(?: (?:task|reminder|trip|activity|event|note))?$/iu.test(value.trim());
+const sensitiveValue = value => typeof value === 'string' ? containsSensitive(value)
+  : value && typeof value === 'object' && Object.values(value).some(sensitiveValue);
+
+function mutationTargets(state, actions, scope, at) {
+  const focus = checklistFocus(state, scope, at);
+  return actions.map(action => {
+    const kind = action.op.split('.')[0];
+    if (checklistAction(action)) {
+      return [action.op, action.parent ?? focus?.parent ?? null,
+        action.checklist ?? action.target ?? focus?.id ?? null];
+    }
+    const target = implicitReference(action.id) ? focusedRecord(state, scope, kind === 'travel' ? 'trip' : kind, at) : action.id;
+    return [action.op, Object.hasOwn(action, 'id') ? target : null, action.parent ?? null, action.task ?? null,
+      action.item ?? null, action.local ?? null];
+  });
+}
 
 function scopeKey(origin) {
   if (origin.channel === 'local' && origin.ownerId === LOCAL.ownerId) return originKey(origin);
@@ -71,6 +117,23 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
   const now = () => clock().toISOString();
   const adapterConfigured = typeof coordinationAdapter?.readSchedule === 'function';
   const delegation = delegationConnection(coordinationAdapter);
+  const useLocalCalendar = (action, state) => action.op === 'calendar.travel_policy' || action.op !== 'calendar.retry'
+    && action.op.startsWith('calendar.') && (action.local || !calendar || calendarSelection(state.settings) === 'none');
+
+  async function saveConnectedReminder(item, scope, { turnId, expiresAt } = {}) {
+    const selected = await resolveCalendar(calendar);
+    const event = await selected.get(item.link.id, item.link.connection);
+    const link = prepareLink(event, item.link.connection, item.link.leadMinutes);
+    if (JSON.stringify(link) !== JSON.stringify(item.link)) return 'The event changed while I was checking it. Ask again using its current time.';
+    return store.change(state => {
+      const current = now();
+      if (turnId && state.calendarTurns?.[scope] !== turnId) return 'A newer request replaced this reminder.';
+      if (calendarRevision(state.settings) !== (item.calendarRevision ?? null)) return 'The selected calendar changed. Ask again for the current calendar.';
+      if (expiresAt && current >= expiresAt || prepDue(link) <= current) return 'The requested reminder time has passed.';
+      return runRoutineChange(state, scope, current, ['reminders'], 'reminder', () =>
+        savePreparationReminder(state, link, prepDue(link), prepTitle(link), current, id => setRecordFocus(state, scope, 'reminder', id, current)));
+    });
+  }
 
   async function prepare(action, origin, at, turn, request) {
     if (watchGated.has(action.op)) return previewWatch(await store.read(), action, request, at, research, now);
@@ -96,7 +159,17 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
       return { action, ...calendarPreview, emailCapture: marker, description: calendarPreview.description + '\n' + source };
     }
     if (action.op === 'calendar.retry') return { action, ...previewCalendarRetry(await store.read(), action.id, originKey(origin)) };
-    if (calendarGated.has(action.op)) return { action, ...await prepareCalendar(calendar, action, at) };
+    if (calendarGated.has(action.op)) {
+      const state = await store.read();
+      const focus = state.conversations[originKey(origin)]?.focus?.externalCalendar;
+      if (implicitReference(action.id) && focus?.expiresAt > at && !action.search_start && !action.search_end) {
+        action = { ...action, id: focus.id };
+      }
+      const prepared = await prepareCalendar(calendar, action, at);
+      if (prepared.write && action.parent != null) prepared.write.parent = action.parent.toLowerCase() === 'standalone' ? null
+        : resolveRecord(activityRecords(state), action.parent, { field: 'parent' }).id;
+      return { action, ...prepared };
+    }
     if (action.op === 'delivery.here') {
       if (origin.channel === 'local') return { reply: 'Choose the private Telegram or WhatsApp conversation where you want notifications.' };
       return { action, description: 'Send future scheduled notifications to this private ' + origin.channel + ' conversation.' };
@@ -147,16 +220,7 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
         selectionRevision: item.calendarRevision ?? null });
     }
     if (action.op === 'calendar.prepare_reminder') {
-      const selected = await resolveCalendar(calendar);
-      const event = await selected.get(item.link.id, item.link.connection);
-      const link = prepareLink(event, item.link.connection, item.link.leadMinutes);
-      if (JSON.stringify(link) !== JSON.stringify(item.link)) return 'The event changed after preview. Review it and ask again.';
-      return store.change(state => {
-        const current = now();
-        if (calendarRevision(state.settings) !== (item.calendarRevision ?? null)) return 'The selected calendar changed. Request a new preview.';
-        if (current >= expiresAt || prepDue(link) <= current) return 'That preparation reminder approval or due time has passed.';
-        return savePreparationReminder(state, link, prepDue(link), prepTitle(link), current);
-      });
+      return saveConnectedReminder(item, originKey(origin), { expiresAt });
     }
     return 'This Calendar approval needs a fresh preview. Please ask again.';
   }
@@ -226,10 +290,11 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
     return replies.join('\n\n');
   }
 
-  async function claimMutation(request, origin, at) {
+  async function claimMutation(request, actions, origin, scope, at) {
     if (origin.channel === 'local') return true;
-    const key = digest(request.normalize('NFKC').toLowerCase().replace(/\s+/g, ' '));
     return store.change(state => {
+      const key = digest(JSON.stringify([request.normalize('NFKC').toLowerCase().replace(/\s+/g, ' '),
+        mutationTargets(state, actions, scope, at)]));
       for (const [entry, previous] of Object.entries(state.recentMutations)) {
         if (previous.expiresAt <= at) delete state.recentMutations[entry];
       }
@@ -240,7 +305,7 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
     });
   }
 
-  async function perform(action, { at, origin, scope, request, standaloneBriefing, turnId }) {
+  async function perform(action, { at, origin, scope, request, standaloneBriefing, turnId, selectedChoice = false }) {
     if (action.op === watchList) return listWatches(await store.read(), at);
     if (action.op === 'research.list') return listResearch(await store.read());
     if (action.op === 'research.run') return (await research.run(researchSpec(action, request), at)).content;
@@ -248,16 +313,54 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
     if (action.op.startsWith('travel.')) {
       if (action.op === 'travel.list' || action.op === 'travel.decisions') return travelAction(await store.read(), action, at);
       return store.change(state => {
-        if (action.op === 'travel.show' && action.id === null) {
-          const trips = travelTrips(state);
-          const focus = checklistFocus(state, scope, at);
-          const current = trips.find(trip => trip.id === focus?.parent);
-          if (!current && trips.length !== 1) return trips.length ? 'Which trip do you mean? Give its title.' : 'No trips are recorded.';
-          action = { ...action, id: (current ?? trips[0]).id };
+        let correction;
+        if (action.op === 'travel.correct') {
+          correction = state.checklistUndo?.[scope];
+          const previous = correction?.correction;
+          if (!previous || correction.expiresAt <= at) return 'Which change should I correct? Tell me what to change and where.';
+          const trip = resolveRecord(travelTrips(state), action.id ?? previous.trip, { question: 'Which trip?' });
+          const alternatives = { ...trip, items: trip.items.filter(item => item.id !== previous.item) };
+          const target = { item: action.item ?? '', kind: previous.kind };
+          const item = selectedChoice ? resolveItinerary(alternatives, target) : resolveRequestedItinerary(alternatives, target, request);
+          action = itineraryTimingCorrection(correction, trip, item);
         }
-        return travelAction(state, action, at, parent => {
-          if (state.calendarTurns?.[scope] === turnId) setChecklistFocus(state, scope, parent, null, at);
-        });
+        if (Object.hasOwn(action, 'id') && implicitReference(action.id)) {
+          const focus = checklistFocus(state, scope, at);
+          const trips = travelTrips(state);
+          const current = trips.find(trip => trip.id === focus?.parent || trip.items.some(item => item.id === focus?.parent));
+          const eligible = ['travel.show', 'travel.update'].includes(action.op) ? trips : trips.filter(trip => trip.status === 'active');
+          const candidates = candidateTripsForItinerary(eligible, action);
+          const previous = current?.id ?? (!focus ? focusedRecord(state, scope, 'trip', at) : null);
+          action = { ...action, id: resolveRecord(candidates.length ? candidates : eligible, null, { recent: previous, question: 'Which trip?' }).id };
+        }
+        if ((action.op === 'travel.item' && action.item != null && !correction || action.op === 'travel.reminder') && !selectedChoice) {
+          const trip = resolveRecord(travelTrips(state), action.id);
+          const recent = focusedRecord(state, scope, 'itinerary', at);
+          const destination = resolveRequestedItinerary(trip, action, request, recent);
+          action = { ...action, item: destination.id };
+        }
+        let edited;
+        const run = () => {
+          if (correction) revertRecentChange(state, scope, at, correction.id);
+          const result = travelAction(state, action, at, (parent, item, kind, reminder) => {
+            if (state.calendarTurns?.[scope] !== turnId) return;
+            const existingTrip = focusedRecord(state, scope, 'trip', at);
+            if (existingTrip !== parent || action.op === 'travel.show') {
+              const focus = state.conversations[scope]?.focus;
+              if (focus) delete focus.itinerary;
+            }
+            setRecordFocus(state, scope, 'trip', parent, at);
+            if (item) {
+              setRecordFocus(state, scope, 'itinerary', item, at);
+              if (action.op === 'travel.item' && action.item != null) edited = { trip: parent, item, kind, action };
+            }
+            if (reminder) setRecordFocus(state, scope, 'reminder', reminder, at);
+            const activity = kind === 'activity' ? item : parent;
+            if (checklistFocus(state, scope, at)?.parent !== activity) setChecklistFocus(state, scope, activity, null, at);
+          }, focusedRecord(state, scope, 'itinerary', at));
+          return correction ? 'Corrected the earlier change.\n\n' + result : result;
+        };
+        return reading.has(action.op) ? run() : runRoutineChange(state, scope, at, routineFields.travel, 'trip', run, () => edited);
       });
     }
     if (action.op.startsWith('admin.')) {
@@ -269,12 +372,13 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
     if (action.op === 'task.show') {
       return store.change(state => {
         const tasks = visibleTasks(state);
-        const task = resolveRecord(tasks, action.id);
+        const task = resolveRecord(tasks, action.id, { recent: focusedRecord(state, scope, 'task', at) });
+        setRecordFocus(state, scope, 'task', task.id, at);
         if (state.calendarTurns?.[scope] === turnId) setChecklistFocus(state, scope, task.id, null, at);
         const marker = task.status === 'completed' ? '✅ ' : task.status === 'pending' ? '⬜ ' : '◻️ ';
         const children = tasks.filter(record => record.parent === task.id)
           .map(record => (record.status === 'completed' ? '✅ ' : '⬜ ') + record.title + ' [' + record.id + ']');
-        return [marker + task.title + ' [' + task.id + ']', task.due && 'Due ' + task.due.replace('T', ' '),
+        return [marker + task.title + ' [' + task.id + ']', task.description, task.due && 'Due ' + task.due.replace('T', ' '),
           children.length && 'Subtasks\n' + children.join('\n'), formatParentChecklists(state, task.id)].filter(Boolean).join('\n\n');
       });
     }
@@ -302,12 +406,54 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
     if (action.op === 'briefing.settings') return showBriefingSchedules((await store.read()).settings);
     if (action.op === 'briefing.plan') return makeDailyPlan({ store, calendar, coordinationAdapter,
       local: origin.channel === 'local', at, now, date: action.date });
+    if (action.op === 'briefing.agenda') return makeAgenda({ state: await store.read(), calendar, action, at, scope });
     if (action.op === 'briefing.schedule') return store.change(state => setBriefingSchedule(state, action, at));
-    if (calendarReads.has(action.op)) return readCalendar(calendar, action, at);
+    if (action.op.startsWith('calendar.')) {
+      const state = await store.read();
+      if (useLocalCalendar(action, state)) {
+        if (calendarReads.has(action.op)) return readLocalCalendar(state, action, at);
+        return store.change(current => {
+          if (!useLocalCalendar(action, current)) return 'The selected calendar changed. Review it and ask again.';
+          const recent = focusedRecord(current, scope, 'calendar', at);
+          return runRoutineChange(current, scope, at, ['localEvents', 'reminders'], 'calendar', () =>
+            writeLocalCalendar(current, action, at, recent, (event, reminderId) => {
+              setRecordFocus(current, scope, 'calendar', event.id, at);
+              if (reminderId) setRecordFocus(current, scope, 'reminder', reminderId, at);
+              if (action.op === 'calendar.create' || action.op === 'calendar.create_series') setChecklistFocus(current, scope, event.id, null, at);
+            }));
+        });
+      }
+      if (action.op === 'calendar.prepare_reminder') {
+        const item = await prepare(action, origin, at, turnId, request);
+        return item.reply ?? saveConnectedReminder(item, scope, { turnId });
+      }
+      if (calendarReads.has(action.op)) {
+        const personal = listLocalEvents(state, windowFor(action.start, action.end));
+        const travel = travelCalendarSection(state, action);
+        const text = await readCalendar(calendar, action, at, personal);
+        return [text, travel].filter(Boolean).join('\n\n');
+      }
+    }
     if (reading.has(action.op)) return localAction(await store.read(), action, at);
-    return store.change(state => localAction(state, action, at, parent => {
-      if (state.calendarTurns?.[scope] === turnId) setChecklistFocus(state, scope, parent, null, at);
-    }));
+    return store.change(state => {
+      const kind = action.op.split('.')[0];
+      const focused = focusedRecord(state, scope, kind, at);
+      if (Object.hasOwn(action, 'id') && implicitReference(action.id) && focused) action = { ...action, id: focused };
+      if (action.op === 'reminder.create' && action.checklist) {
+        const list = checklistForReminder(state, action, scope, at);
+        if (!checklistNeedsReminder(state, list.id)) return '“' + list.title + '” is already complete.';
+        action = { ...action, checklist: list.id, parent: list.parent };
+      }
+      const run = () => localAction(state, action, at, record => {
+        if (state.calendarTurns?.[scope] !== turnId) return;
+        setRecordFocus(state, scope, kind, record, at);
+        if (kind !== 'task') return;
+        const task = state.tasks.find(task => task.id === record);
+        const parent = task?.parent ?? task?.preparation?.trip ?? task?.preparation?.obligation ?? record;
+        if (checklistFocus(state, scope, at)?.parent !== parent) setChecklistFocus(state, scope, parent, null, at);
+      });
+      return routineFields[kind] ? runRoutineChange(state, scope, at, routineFields[kind], kind, run) : run();
+    });
   }
 
   async function beginProtectedTurn(scope, turn) {
@@ -356,7 +502,8 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
     await store.change(state => {
       if (state.calendarTurns?.[scope] !== turnId) return;
       for (const [key, turn] of Object.entries(state.conversations)) {
-        if (turn.expiresAt <= at && !(turn.checklist?.expiresAt > at) && !(turn.checklistChoice?.expiresAt > at)) delete state.conversations[key];
+        if (turn.expiresAt <= at && !(turn.checklist?.expiresAt > at) && !(turn.checklistChoice?.expiresAt > at)
+          && !Object.values(turn.focus ?? {}).some(focus => focus.expiresAt > at)) delete state.conversations[key];
       }
       if (refs.length || clarification) {
         state.conversations[scope] = { ...state.conversations[scope], refs, clarification, expiresAt: expires(at, 15) };
@@ -366,22 +513,34 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
     });
   }
 
+  async function askChoice(scope, turnId, error, actions, index, path) {
+    const saved = await store.change(state => {
+      if (state.calendarTurns?.[scope] !== turnId) return false;
+      const expiresAt = expires(now(), 10);
+      const turn = state.conversations[scope] ??= { refs: [], expiresAt };
+      turn.checklistChoice = { actions, index, field: error.field, choices: error.choices, expiresAt, path };
+      return true;
+    });
+    return saved ? error.message : 'A newer request replaced this choice.';
+  }
+
   async function performChecklists(actions, scope, turnId, request, publish, options = {}) {
-    const gatedActions = actions.some(checklistGated);
-    if (gatedActions && actions.some(action => !checklistGated(action))) {
-      return 'Request deletions or bulk item removal separately so the targets can be reviewed.';
-    }
     try {
       const result = await store.change(state => {
         if (state.calendarTurns?.[scope] !== turnId) return { text: 'A newer request replaced this checklist action.' };
         const at = now();
-        if (gatedActions) {
+        if (actions.some(checklistRemoval)) {
           const preview = runChecklistActions(structuredClone(state), actions, scope, at, { preview: true });
           if (!preview.changes.length) return { text: preview.text };
-          const code = randomBytes(4).toString('hex');
-          state.confirmations[scope] = { code, items: [{ action: actions[0], checklistPreview: preview }], expiresAt: expires(at, 10) };
-          return { text: approvalReply(code, [preview.text.replaceAll('🗑 Removed ', 'Remove ')
-            .replace(/\nRestore or undo available\./gu, '')]) };
+          if (significantChecklistRemoval(preview)) {
+            if (actions.some(action => !checklistRemoval(action))) {
+              return { text: 'Request the bulk removal separately so you can review its scope.' };
+            }
+            const code = randomBytes(4).toString('hex');
+            state.confirmations[scope] = { code, items: [{ action: actions[0], checklistPreview: preview }], expiresAt: expires(at, 10) };
+            return { text: approvalReply(code, [preview.text.replaceAll('🗑 Removed ', 'Remove ')
+              .replace(/\nRestore or undo available\./gu, '')]) };
+          }
         }
         const updated = runChecklistActions(state, actions, scope, at, options);
         if (state.conversations[scope]) {
@@ -393,16 +552,7 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
       publish(result);
       return result.text;
     } catch (error) {
-      if (error instanceof ChecklistChoice) {
-        const saved = await store.change(state => {
-          if (state.calendarTurns?.[scope] !== turnId) return false;
-          const expiresAt = expires(now(), 10);
-          const turn = state.conversations[scope] ??= { refs: [], expiresAt };
-          turn.checklistChoice = { actions, index: error.index, field: error.field, choices: error.choices, expiresAt };
-          return true;
-        });
-        return saved ? error.message : 'A newer request replaced this checklist choice.';
-      }
+      if (error instanceof ChecklistChoice) return askChoice(scope, turnId, error, actions, error.index, 'checklist');
       if (error.code || /assistant state is unreadable|assistant already holds/i.test(error.message)) return safeMessage(error);
       if (error.message.includes('?')) await rememberTurn(scope, turnId, request, { actions: [] }, error.message, now(), ['checklists']);
       return error.message;
@@ -485,13 +635,35 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
         return true;
       });
       if (!cleared) return 'A newer request replaced this checklist choice.';
+      const label = request.toLowerCase().replace(/[.!?]+$/u, '');
+      const named = choice.choices.filter(option => option.label.toLowerCase() === label || option.id === label
+        || option.label.toLowerCase().split(/\s+[·→]\s+/u).includes(label));
       const selected = choice.expiresAt > at && (/^[1-8]$/.test(request) ? choice.choices[Number(request) - 1]
-        : choice.choices.find(option => option.id === request.toLowerCase()));
+        : named.length === 1 ? named[0] : null);
       if (selected) {
         const actions = choice.actions;
         const [field, itemIndex] = choice.field;
         if (itemIndex === undefined) actions[choice.index][field] = selected.id;
         else actions[choice.index][field][itemIndex] = selected.id;
+        if (choice.path === 'local' || choice.path === 'gated') {
+          const action = actions[choice.index];
+          try {
+            if (choice.path === 'local') return await perform(action, { at: now(), origin, scope, request, turnId, selectedChoice: field === 'item' });
+            const proposal = await prepare(action, origin, at, turnId, request);
+            if (proposal.reply) return proposal.reply;
+            const code = randomBytes(4).toString('hex');
+            const saved = await store.change(state => {
+              if (state.calendarTurns?.[scope] !== turnId || (proposal.calendarRevision ?? null) !== calendarRevision(state.settings)) return false;
+              state.confirmations[scope] = { code, items: [proposal], expiresAt: expires(now(), 10) };
+              return true;
+            });
+            return saved ? approvalReply(code, [proposal.description]) : 'A newer request replaced this preview.';
+          }
+          catch (error) {
+            if (error instanceof RecordChoice || error instanceof ChecklistChoice) return askChoice(scope, turnId, error, actions, choice.index, choice.path);
+            return error.code || /assistant state is unreadable|assistant already holds/i.test(error.message) ? safeMessage(error) : error.message;
+          }
+        }
         return performChecklists(actions, scope, turnId, request, publish);
       }
     }
@@ -508,14 +680,27 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
       && job.finishedAt > expires(at, -30) && originKey(job.recipient) === scope)
       .sort((a, b) => b.finishedAt.localeCompare(a.finishedAt))[0];
     const requestInput = { ownerRequest: request, now: localTime(at), timezone: TIMEZONE };
-    const input = { ...requestInput, previous: previous?.clarification ?? null,
+    const input = { ...requestInput, previous: previous?.clarification ?? null, focus: modelFocus(snapshot, scope, at),
       recentRecords: refs, recentReminderId: notification?.subject ?? null,
       checklistContext: checklistContext(snapshot, scope, at, null) };
+    const lastChange = snapshot.checklistUndo?.[scope];
+    if (lastChange?.expiresAt > at && lastChange.correction) {
+      const trip = travelTrips(snapshot).find(trip => trip.id === lastChange.correction.trip);
+      const item = trip?.items.find(item => item.id === lastChange.correction.item);
+      const title = item && travelItemTitle(trip, item);
+      if (title && !containsSensitive(title)) input.recentTravelEdit = { kind: item.kind, title };
+    }
     let plan;
     let skills;
     try {
       const route = validateRoute(await provider.route(input));
-      skills = route.skills;
+      const requestWords = new Set(terms(request));
+      const section = checklistRecords(snapshot).filter(list => list.status === 'active').some(list => checklistSections(list).some(section => {
+        const label = terms(section.title);
+        return label.length && label.every(word => requestWords.has(word));
+      }));
+      const checklistEligible = route.skills.every(skill => ['checklists', 'tasks', 'reminders', 'travel', 'briefing'].includes(skill));
+      skills = section && checklistEligible && !route.skills.includes('checklists') ? [...route.skills, 'checklists'] : route.skills;
       const guides = skills.map(skill => readFile(new URL('skills/' + skill + '/SKILL.md', root), 'utf8'));
       const instructions = (await Promise.all([readFile(policyFile, 'utf8'), ...guides])).join('\n\n');
       let planningInput = { ...requestInput, records: {} };
@@ -524,13 +709,16 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
         const records = relevantContext(current, skills, route.query, notification?.subject);
         if (skills.includes('administration')) records.obligations = administrationContext(current, route.query);
         if (skills.includes('research')) records.researchSchedules = researchContext(current);
-        if (skills.includes('travel')) records.trips = travelContext(current, route.query);
+        if (skills.includes('travel')) records.trips = travelContext(current, route.query, focusedRecord(current, scope, 'trip', at));
+        if (skills.some(skill => ['tasks', 'reminders', 'memory', 'calendar'].includes(skill)) && route.query) {
+          records.activities = matchRecords(activityRecords(current), route.query, 8).filter(record => !containsSensitive(record.title))
+            .map(({ id, title, parent }) => ({ id, title, parent }));
+        }
         planningInput = { ...input, records };
-        if (skills.includes('checklists') || skills.includes('tasks')) planningInput.checklistContext = checklistContext(current, scope, at, route.query, true);
+        if (skills.includes('checklists') || skills.includes('tasks')) planningInput.checklistContext = checklistContext(current, scope, at, route.query, request);
       }
       plan = validatePlan(await provider.plan(skills, instructions, planningInput), skills);
-      if ((plan.message && containsSensitive(plan.message))
-        || plan.actions.some(action => Object.values(action).some(value => typeof value === 'string' && containsSensitive(value)))) {
+      if (sensitiveValue(plan)) {
         throw new Error('Sensitive content was returned by the interpreter.');
       }
     } catch {
@@ -544,7 +732,6 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
     }
 
     if (plan.actions.every(checklistAction)) return performChecklists(plan.actions, scope, turnId, request, publish);
-    if (plan.actions.some(checklistGated)) return 'Request deletions or bulk item removal separately so the targets can be reviewed.';
 
     const emailProposal = plan.actions.some(action => emailGated.has(action.op));
     if (emailProposal && plan.actions.length !== 1) return 'Request one Gmail send or email capture at a time so it can be reviewed separately.';
@@ -567,10 +754,11 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
     const mayChange = !routineAction && !workflowProposal && !watchProposal && plan.actions.some(action => !checklistAction(action) &&
       action.op !== watchList && !reading.has(action.op) && !emailReadOnly(action)
       && action.op !== 'calendar.retry' && !calendarReads.has(action.op));
-    if (mayChange && !await claimMutation(request, origin, at)) {
+    if (mayChange && !await claimMutation(request, plan.actions, origin, scope, at)) {
       return 'I recently received the same request in your other private channel. Check that conversation for its outcome.';
     }
-    const protectedProposal = workflowProposal || plan.actions.some(action => gated.has(action.op));
+    const needsApproval = action => gated.has(action.op) && action.op !== 'calendar.prepare_reminder' && !useLocalCalendar(action, snapshot);
+    const protectedProposal = workflowProposal || plan.actions.some(needsApproval);
     const standaloneBriefing = plan.actions.length === 1 && skills.length === 1 && skills[0] === 'briefing';
     const prepared = [];
     const replies = [];
@@ -583,7 +771,7 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
           replies.push(await performChecklists(batch, scope, turnId, request, publish));
           continue;
         }
-        if (!gated.has(action.op) && !isWeeklyWorkflowChange(action)) {
+        if (!needsApproval(action) && !isWeeklyWorkflowChange(action)) {
           replies.push(await perform(action, { at: now(), origin, scope, request, standaloneBriefing, turnId }));
           continue;
         }
@@ -591,7 +779,10 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
         if (result.reply) replies.push(result.reply);
         else prepared.push(result);
       } catch (error) {
-        if (error instanceof CalendarError || error instanceof GmailError) {
+        if ((error instanceof RecordChoice || error instanceof ChecklistChoice) && (!needsApproval(action) || action.op.startsWith('calendar.'))) {
+          replies.push(await askChoice(scope, turnId, error, [action], 0, needsApproval(action) ? 'gated' : 'local'));
+          break;
+        } else if (error instanceof CalendarError || error instanceof GmailError) {
           replies.push(error.message);
         } else if (['ENOENT', 'EACCES', 'EPERM', 'ENOSPC', 'EIO', 'EROFS'].includes(error.code)
           || /assistant state is unreadable|assistant already holds/i.test(error.message)) {
@@ -599,7 +790,7 @@ export function createAgent({ store, provider, calendar, gmail, research, coordi
         } else {
           replies.push(error.message || safeMessage(error));
         }
-        if (plan.actions.slice(index + 1).some(checklistAction)) break;
+        break;
       }
     }
     if (prepared.length || protectedProposal) {

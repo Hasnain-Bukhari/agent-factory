@@ -11,7 +11,7 @@ const login = 'https://login.microsoftonline.com/';
 const permissionFor = readOnly => readOnly ? 'Calendars.ReadBasic' : 'Calendars.ReadWrite';
 const scopeFor = readOnly => graph + '/' + permissionFor(readOnly) + ' offline_access';
 const zone = 'SE Asia Standard Time';
-const fields = 'id,subject,start,end,isAllDay,isCancelled,isOrganizer,isOnlineMeeting,showAs,responseStatus,attendees,type,seriesMasterId,recurrence,transactionId';
+const fields = 'id,subject,location,start,end,isAllDay,isCancelled,isOrganizer,isOnlineMeeting,showAs,responseStatus,attendees,type,seriesMasterId,recurrence,transactionId';
 const marker = 'String {ea64220f-4523-4dca-abe8-51d12a206e43} Name PersonalAssistantCalendarCreate';
 const isUuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(value);
 const eventId = value => typeof value === 'string' && /^[a-z0-9+/=_-]{1,1024}$/iu.test(value);
@@ -117,7 +117,9 @@ function eventView(item) {
   const isMidnight = at => at === instant(dateKey(at), true);
   const allDay = item.isAllDay === true && isMidnight(start) && isMidnight(end);
   const title = typeof item.subject === 'string' ? item.subject.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim() : '';
+  const location = typeof item.location?.displayName === 'string' ? item.location.displayName.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim() : '';
   return { id: item.id, title: title && !containsSensitive(title) ? title.slice(0, 200) : 'Untitled event',
+    ...(location && !containsSensitive(location) ? { location: location.slice(0, 200) } : {}),
     start: allDay ? dateKey(start) : start, end: allDay ? dateKey(end) : end, allDay, status: 'confirmed',
     seriesId: ['occurrence', 'exception'].includes(item.type) ? item.seriesMasterId : null,
     recurrence: item.type === 'seriesMaster' ? readRecurrence(item.recurrence, start) : null,
@@ -269,6 +271,7 @@ export function createOutlookCalendar({ readCredentials, rotateCredentials, fetc
       const local = at => ({ dateTime: localTime(at) + ':00', timeZone: zone });
       const recurrence = recurrenceBody(body.recurrence, body.start.dateTime);
       const result = await request(new URL(events, graph), connection, { subject: body.summary,
+        ...(body.location ? { location: { displayName: body.location } } : {}),
         start: local(body.start.dateTime), end: local(body.end.dateTime), transactionId: id, isReminderOn: false, attendees: [],
         singleValueExtendedProperties: [{ id: marker, value: id }], ...(recurrence ? { recurrence } : {}) });
       if (!eventId(result?.id)) throw new CalendarError('Outlook Calendar did not verify the event reference.');

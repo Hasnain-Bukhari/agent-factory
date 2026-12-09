@@ -307,7 +307,7 @@ test('a linked reminder follows an external Outlook move and pauses with neither
   const f = await fixture(t, [item]);
   await f.store.change(state => { state.settings.destination = destination; });
   const link = f.plan('Prepare for the fixture event', prep('Fixture event'));
-  assert.match(await f.agent.reply(confirm(await f.agent.reply(link))), /Scheduled preparation reminder/);
+  assert.match(await f.agent.reply(link), /Scheduled preparation reminder/);
   const deliveries = [];
   const scheduler = f.scheduler(async text => deliveries.push(text));
   await setCalendarProvider(f.store, 'none');
@@ -316,7 +316,7 @@ test('a linked reminder follows an external Outlook move and pauses with neither
   await scheduler.tick();
   assert.equal(f.requests.length, count);
   assert.deepEqual(deliveries, []);
-  assert.match(await f.agent.reply(f.plan('List appointments', list)), /No calendar provider is selected/);
+  assert.match(await f.agent.reply(f.plan('List appointments', list)), /No Personal calendar events/);
   f.records.set(item.id, { ...item, start: timestamp('2027-02-04T11:00'), end: timestamp('2027-02-04T12:00') });
   await setCalendarProvider(f.store, 'outlook');
   await scheduler.tick();

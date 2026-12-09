@@ -1,12 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { CalendarError, eventLine, eventTime } from './calendar.mjs';
+import { calendarParentKey } from './calendar-scheduling.mjs';
 import { calendarLabel, resolveCalendar } from './calendar-selection.mjs';
+import { checklistFocus, checklistProgress, parentLists } from './checklist-data.mjs';
 import { formatCoordinationSchedule, readCoordinationSchedule } from './coordination.mjs';
 import { emailBriefingCounts } from './email-assistant.mjs';
-import { localBriefing, overdue } from './records.mjs';
+import { listLocalEvents } from './local-calendar.mjs';
+import { activityRecords, localBriefing, overdue, resolveRecord } from './records.mjs';
 import { addHistory } from './storage.mjs';
 import { dateKey, displayTime, shiftDay, windowFor } from './time.mjs';
-import { travelTrips } from './travel.mjs';
+import { travelMilestones, travelTrips } from './travel.mjs';
 
 export const briefingKinds = ['morning', 'evening', 'weekly'];
 export const briefingWeekdays = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -141,10 +144,12 @@ function planningSections(state, now, today, end) {
   ].filter(Boolean);
 }
 
-async function readCalendar(calendar, day, end = shiftDay(day, 1)) {
+async function readCalendar(calendar, day, end = shiftDay(day, 1), matchParents = false) {
   try {
     calendar = await resolveCalendar(calendar);
-    return { name: calendarLabel(calendar), revision: calendar?.revision ?? null, events: await calendar.list(windowFor(day, end)) };
+    const connection = matchParents ? await calendar.connection() : undefined;
+    const events = await calendar.list(windowFor(day, end), connection ? { connection } : undefined);
+    return { name: calendarLabel(calendar), revision: calendar?.revision ?? null, events, connection };
   } catch (error) {
     const name = calendarLabel(calendar);
     return { name, revision: calendar?.revision ?? null, status: error instanceof CalendarError ? error.message : name + ' could not be read.',
@@ -226,17 +231,100 @@ function planSection(title, rows, limit, format, empty) {
 }
 
 function planTravel(state, today, dayLabel) {
-  const midnight = today + 'T00:00';
   return travelTrips(state).filter(trip => trip.status === 'active').flatMap(trip => {
-    const items = trip.items.filter(item => item.start && item.status !== 'cancelled'
-      && item.start.slice(0, 10) <= today
-      && (item.start.slice(0, 10) === today || (item.end?.length === 16 ? item.end > midnight : item.end >= today)))
-      .sort((a, b) => a.start.localeCompare(b.start));
-    if (items.length) return items.map(item => '- ' + compact(trip.title) + ' · ' + compact(item.title) + ' · '
-      + item.start.replace('T', ' ') + (item.end ? ' to ' + item.end.replace('T', ' ') : '') + ' · ' + item.status + ' [' + item.id + ']');
+    const items = trip.items.flatMap(item => travelMilestones(trip, item)
+      .filter(milestone => item.kind || milestone.milestone !== 'end' || !milestone.when.endsWith('T00:00'))
+      .map(milestone => ({ ...milestone, status: item.status })))
+      .filter(item => (item.at ? dateKey(item.at) : item.when.slice(0, 10)) === today).sort((a, b) => a.when.localeCompare(b.when));
+    if (items.length) return items.map(item => '- ' + compact(trip.title) + ' · ' + travelRow(item) + ' · ' + item.status);
     if (trip.start <= today && today <= trip.end) return ['- ' + compact(trip.title) + ' · Trip spans ' + dayLabel + ' [' + trip.id + ']'];
     return [];
   });
+}
+
+const travelRow = item => [compact(item.title), item.when.replace('T', ' '), item.period,
+  item.timezone !== 'Asia/Bangkok' && item.timezone].filter(Boolean).join(' · ');
+
+export async function makeAgenda({ state, calendar, action, at, scope }) {
+  const start = action.start ?? dateKey(at);
+  const explicit = action.parent && action.parent.toLowerCase() !== 'standalone';
+  const focus = checklistFocus(state, scope, at)?.parent;
+  let parent = explicit ? resolveRecord(activityRecords(state), action.parent, { field: 'parent', question: 'Which activity?' })
+    : !action.parent && (action.mode === 'pending' || action.before) ? activityRecords(state).find(record => record.id === focus) : null;
+  if (!explicit && action.before && parent) parent = travelTrips(state).find(trip => trip.items.some(item => item.id === parent.id)) ?? parent;
+  const trips = travelTrips(state).filter(trip => trip.status === 'active'
+    && (!parent || parent.id === trip.id || trip.items.some(item => item.id === parent.id)));
+  const activities = trips.flatMap(trip => trip.items.filter(item => !parent || parent.id === trip.id || parent.id === item.id)
+    .flatMap(item => travelMilestones(trip, item).map(milestone => ({ ...milestone, kind: item.kind, trip }))));
+  const dayOf = row => row.at ? dateKey(row.at) : row.when.slice(0, 10);
+  let cutoff = null;
+  if (action.before) {
+    const candidates = activities.filter(row => row.milestone === 'start' && dayOf(row) >= start)
+      .sort((left, right) => (left.at ?? left.when).localeCompare(right.at ?? right.when));
+    const genericFlight = /^(?:my |the |next )*flight$/iu.test(action.before);
+    const targets = candidates.filter(row => genericFlight ? row.kind === 'flight'
+      : row.title.toLowerCase().includes(action.before.toLowerCase()));
+    cutoff = targets[0] ?? null;
+    if (!cutoff) return 'Which upcoming commitment should I use as the cutoff?';
+  }
+  const end = cutoff ? shiftDay(dayOf(cutoff), 1) : action.end ?? shiftDay(start, action.mode === 'pending' ? 32 : 1);
+  const calendarEnd = cutoff && end > shiftDay(start, 32) ? shiftDay(start, 32) : end;
+  const window = windowFor(start, calendarEnd);
+  const related = new Set(parent ? [parent.id] : []);
+  const trip = trips.find(candidate => candidate.id === parent?.id);
+  if (trip) for (const record of [...trip.items.map(item => item.id), ...trip.links]) related.add(record);
+  if (parent) {
+    // Walk the existing parent links so project and trip views include subtasks and their lists.
+    const children = new Map();
+    for (const task of state.tasks.filter(task => task.status !== 'removed')) {
+      const owner = task.parent ?? task.preparation?.trip ?? task.preparation?.obligation;
+      if (owner) children.set(owner, [...(children.get(owner) ?? []), task.id]);
+    }
+    for (const parentId of related) for (const child of children.get(parentId) ?? []) related.add(child);
+  }
+  const belongs = record => !parent || related.has(record.id) || related.has(record.parent)
+    || related.has(record.task) || record.preparation?.trip === parent.id || record.travelLink?.trip === parent.id || trip?.links.includes(record.id);
+  const linkedCalendar = Boolean(parent && Object.values(state.calendarParents ?? {}).some(link => related.has(link.parent)));
+  const external = calendar && state.settings.calendarProvider !== 'none' && (!parent || linkedCalendar)
+    ? await readCalendar(calendar, start, calendarEnd, linkedCalendar) : null;
+  const local = listLocalEvents(state, window).filter(belongs);
+  const events = [...local, ...(external?.events ?? []).filter(event => !parent || related.has(state.calendarParents?.[
+    calendarParentKey(external.connection, event.id)]?.parent) || (event.seriesId && related.has(state.calendarParents?.[
+    calendarParentKey(external.connection, event.seriesId)]?.parent)))].sort((left, right) => eventTime(left.start, left.allDay) - eventTime(right.start, right.allDay));
+  const rows = activities.filter(item => dayOf(item) >= start && dayOf(item) < end
+    && (!cutoff || item.id === cutoff.id || !item.at || !cutoff.at || item.at < cutoff.at));
+  const taskRows = state.tasks.filter(record => record.id !== parent?.id && record.status === 'pending' && belongs(record)
+    && (record.due ? (action.mode === 'pending' && !cutoff || dueDay(record) < end) && (!cutoff?.at || record.due.length === 10 || new Date(record.due + ':00+07:00').toISOString() <= cutoff.at)
+      : parent || action.mode === 'pending' || record.priority === 'high')).sort(byDue);
+  const obligations = (state.obligations ?? []).filter(record => record.status === 'active' && record.due < end && belongs(record));
+  const linkedTasks = new Set(taskRows.map(record => record.id));
+  const linkedEvents = new Set(events.map(record => record.id));
+  const linkedItems = new Set(rows.map(row => row.itemId));
+  const alerts = state.reminders.filter(record => ['pending', 'waiting'].includes(record.status) && belongs(record)
+    && (record.status === 'waiting' ? action.mode === 'pending' : dateKey(record.nextAt) < end && (!cutoff?.at || record.nextAt <= cutoff.at))
+    && !linkedTasks.has(record.task)
+    && !linkedEvents.has(record.localEventLink?.event) && !linkedEvents.has(record.eventLink?.id) && !linkedItems.has(record.travelLink?.item));
+  const lists = action.mode === 'pending' || Boolean(parent) || cutoff ? (parent ? [...related].flatMap(id => parentLists(state, id))
+    : trips.flatMap(trip => parentLists(state, trip.id))) : [];
+  const due = record => record.due ? ' · due ' + record.due.replace('T', ' ') + (record.duePeriod ? ' ' + record.duePeriod : '') : '';
+  const heading = cutoff ? 'Before ' + cutoff.title + ' · ' + cutoff.when.replace('T', ' ') : parent ? parent.title + ' · pending'
+    : (action.mode === 'activities' ? 'Activities' : 'Plan') + ' · ' + (shiftDay(start, 1) === end ? start : start + ' to ' + shiftDay(end, -1));
+  const blocks = [
+    section('Calendar', events, 8, event => eventLine(event)),
+    section('Travel and activities', action.mode === 'activities' ? rows.filter(row => row.kind === 'activity') : rows, 10,
+      row => '• ' + row.trip.title + ' · ' + travelRow(row)),
+    action.mode !== 'activities' && section('Tasks', taskRows, 8, task => '• ' + compact(task.title) + due(task)),
+    action.mode !== 'activities' && section('Checklists', lists.filter(list => {
+      const [done, total] = checklistProgress(state, list).split('/');
+      return done !== total;
+    }), 8, list => '• ' + list.title + ' · ' + checklistProgress(state, list) + ' completed'),
+    action.mode !== 'activities' && section('Deadlines', obligations, 4, record => '• ' + compact(record.title) + due(record)),
+    action.mode !== 'activities' && section('Reminders', alerts, 6, record => '• ' + compact(record.title) + ' · '
+      + (record.status === 'waiting' ? record.waitingReason ?? 'Waiting for the task deadline' : displayTime(record.nextAt)))
+  ].filter(Boolean);
+  return [heading, ...(blocks.length ? blocks : ['Nothing recorded for this view.']),
+    external && !external.events ? external.name + ' unavailable.' : '', calendarEnd !== end ? 'Calendar coverage through ' + shiftDay(calendarEnd, -1) + '.' : '']
+    .filter(Boolean).join('\n\n');
 }
 
 export async function makeDailyPlan({ store, calendar, coordinationAdapter, local, at, now, date }) {
@@ -249,6 +337,7 @@ export async function makeDailyPlan({ store, calendar, coordinationAdapter, loca
   windowFor(today, shiftDay(today, 1));
   const schedule = await readCalendar(calendar, today);
   const state = await store.read();
+  const personal = listLocalEvents(state, windowFor(today, shiftDay(today, 1)));
   const tasks = state.tasks.filter(task => task.status === 'pending'
     && (task.due ? dueDay(task) <= today : task.priority === 'high'))
     .sort((a, b) => Number(Boolean(overdue(b, at))) - Number(Boolean(overdue(a, at)))
@@ -270,6 +359,7 @@ export async function makeDailyPlan({ store, calendar, coordinationAdapter, loca
   return [
     'Daily plan · ' + today + ' (Bangkok)',
     calendarSection,
+    section('Personal calendar', personal, 6, event => eventLine(event)),
     planSection('Local tasks', tasks, 6, task => taskRow(task) + (overdue(task, at) ? ' · overdue' : ''), 'No tasks due, overdue or undated with high priority.'),
     planSection('Local reminders', reminders, 4, reminderRow, 'No pending reminders through ' + dayLabel + '.'),
     planSection('Local administrative deadlines', obligations, 4, obligationRow, 'No active deadlines due or overdue.'),

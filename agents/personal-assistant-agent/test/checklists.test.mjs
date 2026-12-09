@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { createAgent } from '../src/agent.mjs';
 import { createTelegramClient, createWhatsAppClient, pollOnce } from '../src/channels.mjs';
+import { createScheduler } from '../src/scheduler.mjs';
 import { createStore } from '../src/storage.mjs';
 
 const telegram = { channel: 'telegram', ownerId: '12345' };
@@ -28,7 +29,7 @@ async function scenario(t) {
       const command = commands.get(input.ownerRequest);
       assert.ok(command, input.ownerRequest);
       return { skills: [...new Set(command.map(({ op }) => ({
-        travel: 'travel', task: 'tasks', record: 'tasks', checklist: 'checklists', note: 'memory'
+        travel: 'travel', task: 'tasks', record: 'tasks', checklist: 'checklists', note: 'memory', reminder: 'reminders'
       })[op.split('.')[0]]))], query: null };
     },
     plan(skills, guide, input) {
@@ -58,18 +59,16 @@ test('task and checklist deletion resolves a shared title without cancelling the
   const choice = await s.reply('Delete the record', remove(title), whatsapp);
   assert.match(choice, /1\. Checklist · Standalone.*\n2\. Task · Cedar Ridge/u);
   const preview = await s.reply('1', null, whatsapp);
-  assert.match(preview, /Remove checklist · Standalone/);
-  assert.equal((await s.store.read()).checklists[0].status, 'active');
-  assert.match(await s.reply(code(preview), null, telegram), /no matching active confirmation/);
-  assert.match(await s.reply(code(preview), null, whatsapp), /Removed checklist/);
+  assert.match(preview, /Removed checklist · Standalone/);
+  assert.equal(code(preview), undefined);
   const after = await s.store.read();
   assert.equal(after.checklists[0].status, 'removed');
   assert.deepEqual(after.tasks, before.tasks);
   assert.match(await s.reply('Delete that named checklist again', remove(title, 'checklist'), whatsapp), /already deleted/);
 
-  const taskPreview = await s.reply('Delete only the task', remove(title, 'task'), whatsapp);
-  assert.match(taskPreview, /Remove task · Cedar Ridge/);
-  await s.reply(code(taskPreview), null, whatsapp);
+  const taskResult = await s.reply('Delete only the task', remove(title, 'task'), whatsapp);
+  assert.match(taskResult, /Removed task · Cedar Ridge/);
+  assert.equal(code(taskResult), undefined);
   assert.equal((await s.store.read()).tasks[0].status, 'removed');
   assert.equal((await s.store.read()).tasks[1].status, 'pending');
   assert.doesNotMatch(await s.reply('List my tasks', { op: 'task.list', query: null, status: 'all' }), /Cedar Ridge Packing Checklist/);
@@ -122,11 +121,9 @@ test('three named lists share a trip and short follow-ups persist with stable it
   await s.reply('Undo', { op: 'checklist.undo' });
   await s.reply('Move the charger', edit('item_move', { item: 'Charger', destination: 'before trip', destination_parent: null }));
   await s.reply('Rename On the Way', edit('rename', { checklist: 'on the way', title: 'Airport' }));
-  const preview = await s.reply('Delete Airport', edit('delete', { checklist: 'Airport' }));
-  assert.ok(code(preview));
-  assert.equal(lists(await s.store.read()).Airport.status, 'active');
-  assert.match(await s.reply(code(preview), null, whatsapp), /no matching active confirmation/);
-  assert.match(await s.reply(code(preview)), /Removed checklist/);
+  const removal = await s.reply('Delete Airport', edit('delete', { checklist: 'Airport' }));
+  assert.equal(code(removal), undefined);
+  assert.match(removal, /Removed checklist/);
   assert.equal(lists(await s.store.read()).Airport.status, 'removed');
   await s.reply('Restore Airport', edit('restore', { checklist: 'Airport', destination: null }));
   assert.match(await s.reply('Show my trip', { op: 'travel.show', id: null, history: false }), /✈️ Return Trip[\s\S]*📋 Airport — 0\/0[\s\S]*Overall 0\/2 completed/);
@@ -134,6 +131,29 @@ test('three named lists share a trip and short follow-ups persist with stable it
   assert.deepEqual(lists(after)['Before Trip'].items, [charger]);
   assert.equal(lists(after).Airport.id, lists(before)['On-the-way'].id);
   assert.equal(after.tasks.length, 0);
+});
+
+test('section operations persist scoped items and undo a reversible section removal', async t => {
+  const s = await scenario(t);
+  await s.reply('Create Packing', make(['Packing']));
+  await s.reply('Add clothes', edit('section_create', { title: 'Clothes' }));
+  await s.reply('Add several items', edit('item_add', { items: ['3 T-shirts', 'Socks'] }));
+  await s.reply('Add gear', edit('section_create', { title: 'Gear' }));
+  await s.reply('Add charger', edit('item_add', { items: ['Charger'] }));
+  await s.reply('Change shirt count', edit('item_edit', { item: 'T-shirts', title: '5 T-shirts' }));
+  await s.reply('Move socks to Gear', edit('item_move', { item: 'Socks', destination: null, destination_parent: null, destination_section: 'Gear' }));
+  await s.reply('Complete the gear section', edit('section_state', { section: 'Gear', done: true }));
+  const before = lists(await s.store.read()).Packing;
+  assert.deepEqual(before.items.map(({ title, section, done }) => [title, before.sections.find(entry => entry.id === section).title, done]),
+    [['5 T-shirts', 'Clothes', false], ['Socks', 'Gear', true], ['Charger', 'Gear', true]]);
+  const deletion = await s.reply('Remove Gear', edit('section_remove', { section: 'Gear' }));
+  assert.match(deletion, /Removed section[\s\S]*2 items removed/);
+  assert.equal(code(deletion), undefined);
+  await s.reply('Undo', { op: 'checklist.undo' });
+  assert.deepEqual(lists(await s.store.read()).Packing, before);
+  const clothes = await s.reply('Show clothes only', edit('show', { section: 'Clothes' }));
+  assert.match(clothes, /Clothes — 0\/1[\s\S]*5 T-shirts/);
+  assert.doesNotMatch(clothes, /Gear|Charger/u);
 });
 
 test('an ambiguous name asks once and explicit targets win over channel-local context', async t => {
@@ -150,7 +170,7 @@ test('an ambiguous name asks once and explicit targets win over channel-local co
   const pine = before.checklists.find(list => list.parent === before.trips[1].id);
   assert.deepEqual(elm.items.map(item => item.title), ['First', 'Cord']);
   assert.deepEqual(pine.items.map(item => item.title), ['Second', 'Other cord']);
-  assert.match(await s.reply('Clear missing', edit('item_remove', { parent: 'Elm', checklist: 'Unknown', items: ['First'], all: false })), /couldn’t find that checklist/);
+  assert.match(await s.reply('Clear missing', edit('item_remove', { parent: 'Elm', checklist: 'Unknown', items: ['First'], all: false })), /couldn’t find a checklist/);
   assert.deepEqual((await s.store.read()).checklists, before.checklists);
 });
 
@@ -187,21 +207,46 @@ test('same-store restart migrates explicit preparation only and stale deletion o
   assert.match(await s.reply('Show Trip', { op: 'travel.show', id: 'Trip', history: false }), /📋 Preparation — 1\/1[\s\S]*✅ Preparations/);
   const initial = await s.store.read();
   assert.equal(initial.checklists[0].items.length, 1);
-  const preview = await s.reply('Remove preparation', edit('delete', { checklist: 'Preparation' }));
+  await s.reply('Add several preparation items', edit('item_add', { checklist: 'Preparation', items: Array.from({length: 9}, (_, index) => 'Fixture ' + index) }));
+  const preview = await s.reply('Empty preparation', edit('item_remove', { checklist: 'Preparation', items: [], all: true }));
   await s.reply('Add a map to Preparation', edit('item_add', { checklist: 'Preparation', items: ['Map'] }), telegram);
   assert.match(await s.reply(code(preview)), /changed after the preview/);
   await s.reply('Add other item', edit('item_add', { checklist: 'Preparation', items: ['Ticket'] }), whatsapp);
   assert.match(await s.reply('Undo earlier map', { op: 'checklist.undo' }, telegram), /superseded/);
   await s.reply('Undo ticket', { op: 'checklist.undo' }, whatsapp);
   let after = await s.store.read();
-  assert.equal(after.checklists[0].items.length, 2);
-  assert.equal(after.checklists[0].items[1].title, 'Map');
+  assert.equal(after.checklists[0].items.length, 11);
+  assert.equal(after.checklists[0].items.at(-1).title, 'Map');
   assert.equal(after.checklists[0].items[0].id, initial.checklists[0].items[0].id);
   const beforeFail = after.checklists;
   assert.match(await s.reply('Try compound edit', [edit('rename', { checklist: 'Preparation', title: 'Changed' }),
     edit('item_edit', { item: 'missing', title: 'Still missing' })]), /couldn’t find/);
   after = await s.store.read();
   assert.deepEqual(after.checklists, beforeFail);
+});
+
+test('a section correction locates the just-added item, and a recurring reminder stops when its list is packed', async t => {
+  const s = await scenario(t);
+  await s.reply('Make Packing', make(['Packing']));
+  await s.reply('Add Gear', edit('section_create', { title: 'Gear' }));
+  await s.reply('Add Clothes', edit('section_create', { title: 'Clothes' }));
+  await s.reply('Add socks', edit('item_add', { items: ['Socks'], section: 'Gear' }));
+  const moved = await s.reply('That belongs in Clothes', edit('item_move', { item: null, destination: null, destination_parent: null, destination_section: 'Clothes' }));
+  assert.match(moved, /Packing → Clothes[\s\S]*Socks/);
+  await s.store.change(state => { state.settings.destination = telegram; });
+  const reminder = await s.reply('Remind me every evening until packing is done', { op: 'reminder.create', title: 'Pack',
+    checklist: 'Packing', task: null, when: '2027-02-01T19:00', repeat: '1 day', advance_days: null });
+  assert.match(reminder, /Scheduled reminder/);
+  const pending = await s.store.read();
+  assert.equal(pending.reminders[0].checklist, pending.checklists[0].id);
+  const received = [];
+  const at = () => new Date('2027-02-01T12:00:00Z');
+  await createScheduler({ store: s.store, clock: at, send: { telegram: { ...telegram, send: async text => received.push(text) } } }).tick();
+  assert.deepEqual(received, ['Reminder · Pack']);
+  assert.match(await s.reply('Packing complete', edit('section_state', { section: 'Clothes', done: true })), /1\/1 completed/);
+  assert.equal((await s.store.read()).reminders[0].status, 'cancelled');
+  assert.match(await s.reply('Undo packing completion', { op: 'checklist.undo' }), /Undid/);
+  assert.equal((await s.store.read()).reminders[0].status, 'pending');
 });
 
 test('Telegram inline buttons are private and single-use while WhatsApp sends structured text', async t => {

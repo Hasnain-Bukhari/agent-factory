@@ -9,6 +9,7 @@ import { createResearch } from '../src/research.mjs';
 import { createResearchSources } from '../src/research-sources.mjs';
 import { createScheduler } from '../src/scheduler.mjs';
 import { createStore } from '../src/storage.mjs';
+import { travelInstant, travelMilestones } from '../src/travel-items.mjs';
 
 const telegram = { channel: 'telegram', ownerId: '12345' };
 const whatsapp = { channel: 'whatsapp', ownerId: 'user:fixture' };
@@ -16,6 +17,8 @@ const at = '2026-12-07T02:00:00.000Z';
 const create = { op: 'travel.create', title: 'Sample Singapore Weekend', destination: 'Singapore', start: '2027-02-12', end: '2027-02-14' };
 const modify = (id, values) => ({ op: 'travel.update', id, title: null, destination: null, start: null, end: null, status: null, ...values });
 const itinerary = (id, values) => ({ op: 'travel.item', id, item: null, kind: null, title: null, start: null, end: null, reference: null, status: null, ...values });
+const details = values => ({ direction: null, flight_number: null, from: null, to: null, start_timezone: null, end_timezone: null,
+  check_in: null, check_in_timezone: null, hotel: null, room: null, period: null, location: null, transport: null, ...values });
 const show = id => ({ op: 'travel.show', id, history: true });
 const list = status => ({ op: 'travel.list', query: null, status });
 const entry = { op: 'travel.research', kind: 'requirements', topic: 'Singapore', urls: [] };
@@ -68,7 +71,7 @@ async function scenario(t) {
       return agent().reply(message, origin);
     },
     async trip() {
-      assert.match(await this.request('Save a sample Singapore trip for February 12 to 14', create), /Added trip.*trip-[a-f0-9]{16}/u);
+      assert.match(await this.request('Save a sample Singapore trip for February 12 to 14', create), /Added trip.*Sample Singapore Weekend/u);
       return (await store.read()).trips[0].id;
     },
     scheduler(send) { return createScheduler({ store, clock, send: { telegram: { ...telegram, send } } }); }
@@ -101,10 +104,10 @@ test('a synthetic itinerary survives restart with its bookings, existing records
   const storedTrip = (await s.store.read()).trips[0];
   const outbound = storedTrip.items.find(item => item.kind === 'flight');
   assert.match(await s.request('Show that trip', input => {
-    assert.ok(input.recentRecords.some(record => record.id === trip));
+    assert.equal(input.focus.trip.id, trip);
     assert.equal(input.records.trips[0].items.find(item => item.id === outbound.id).reference, undefined);
     return { actions: [show(trip)], message: null };
-  }, { query: 'Singapore' }), /Itinerary[\s\S]*Sample hotel[\s\S]*Outbound flight[\s\S]*Airport rail transfer/u);
+  }, { query: 'Singapore' }), /Flights[\s\S]*Outbound flight[\s\S]*Accommodation[\s\S]*Sample hotel[\s\S]*Transportation[\s\S]*Airport rail transfer/u);
 
   const noteAction = { op: 'note.create', title: 'Morning flights', body: 'Prefer morning flights in this fixture', kind: 'preference', category: null };
   await s.request('Remember morning flights', noteAction, { skills: ['memory'] });
@@ -126,7 +129,7 @@ test('a synthetic itinerary survives restart with its bookings, existing records
   await s.request('Complete check-in', { op: 'task.complete', id: checkIn.id }, { skills: ['tasks'] });
   await s.request('The provider already cancelled my flight', itinerary(trip, { item: outbound.id, status: 'cancelled' }));
   const details = await s.request('Show the full itinerary', show(trip));
-  assert.match(details, /owner-reported cancelled · Reference label Airline receipt/u);
+  assert.match(details, /cancelled in itinerary · Reference label Airline receipt/u);
   assert.match(details, /Pack headphones[\s\S]*📋 Preparation — 1\/3[\s\S]*2027-02-09[\s\S]*✅ Check in for outbound flight/u);
   assert.match(details, /Linked records[\s\S]*Morning flights[\s\S]*Passport · 2027-12-01/u);
   assert.doesNotMatch(details, /Home travel folder|Prefer morning flights in this fixture/u);
@@ -147,7 +150,8 @@ test('legacy state and concurrent writes work, and invalid details leave records
   const invalid = { op: 'travel.prepare', id: trip, steps: [{ title: 'Review passport', due: null }, { title: 'Pack', due: '2027-02-30' }] };
   assert.match(await s.request('Create checklist with an invalid deadline', invalid), /calendar date is invalid/u);
   assert.equal((await s.store.read()).tasks.length, 0);
-  assert.match(await s.request('Add an invalid stay', itinerary(trip, { kind: 'accommodation', title: 'Synthetic hotel', end: '2027-02-11' })), /Give a start and an end/u);
+  assert.match(await s.request('Add an invalid stay', itinerary(trip, { kind: 'accommodation', title: 'Synthetic hotel',
+    start: '2027-02-12', end: '2027-02-11' })), /end needs to be on or after the start/u);
   assert.match(await s.request('Store a booking locator', itinerary(trip, { ...flight, reference: 'AB12CD' })), /short descriptive label/u);
   assert.equal((await s.store.read()).trips[0].items.length, 0);
   const replies = await Promise.all([s.request('Generate default preparation', { ...invalid, steps: [] }), s.request('Regenerate the defaults', { ...invalid, steps: [] })]);
@@ -155,6 +159,42 @@ test('legacy state and concurrent writes work, and invalid details leave records
   assert.equal((await s.store.read()).tasks.length, 4);
   assert.throws(() => validatePlan({ message: null, actions: [{ ...create, checkout: true }] }, ['travel']), /invalid action/u);
   assert.throws(() => validatePlan({ message: null, actions: [entry] }, ['research']), /invalid action/u);
+});
+
+test('trip overview resets the room target and a correction restores the earlier room and its reminder', async t => {
+  const s = await scenario(t);
+  const trip = await s.trip();
+  await s.request('Add Harbor Hotel', itinerary(trip, { kind: 'accommodation', title: 'Harbor Hotel', start: '2027-02-12', end: '2027-02-14',
+    details: details({ hotel: 'Harbor Hotel' }) }));
+  for (const room of ['Garden Room', 'Family Room']) {
+    await s.request('Add ' + room, itinerary(trip, { kind: 'accommodation', status: 'booked', end: '12:00',
+      details: details({ hotel: 'Harbor Hotel', room, stay: 'same stay' }) }));
+  }
+  await s.request('A reminder for the Garden Room', { op: 'travel.reminder', id: trip, kind: 'accommodation', item: 'Garden Room',
+    milestone: 'end', lead_minutes: 60, title: null });
+  const before = await s.store.read();
+  const [stay, garden, family] = before.trips[0].items;
+  assert.ok([garden, family].every(room => room.stay === stay.id && room.hotel === stay.hotel));
+  await s.request('Show the trip overview', show(trip));
+  const ambiguous = await s.request('Change checkout to 11 AM', itinerary(trip, { kind: 'accommodation', item: 'Garden Room', end: '11:00' }));
+  assert.match(ambiguous, /Which accommodation\?[\s\S]*Garden Room[\s\S]*Family Room/);
+  assert.deepEqual((await s.store.read()).trips[0].items, before.trips[0].items);
+  assert.match(await s.agent().reply('Garden Room'), /Garden Room[\s\S]*11:00/);
+  const corrected = await s.request('No, I meant Family Room', { op: 'travel.correct', id: null, item: 'Family Room' });
+  assert.match(corrected, /Corrected the earlier change[\s\S]*Family Room[\s\S]*11:00/);
+  const after = await s.store.read();
+  assert.deepEqual(after.trips[0].items[1], garden);
+  assert.equal(after.trips[0].items[2].end, '2027-02-14T11:00');
+  assert.deepEqual(after.reminders, before.reminders);
+  await s.request('Add Juniper Lodge', itinerary(trip, { kind: 'accommodation', title: 'Juniper Lodge', start: '2027-02-18', end: '2027-02-20',
+    details: details({ hotel: 'Juniper Lodge' }) }));
+  assert.match(await s.request('Move Harbor checkout', itinerary(trip, { kind: 'accommodation', item: stay.id, title: 'Harbor Hotel', end: '10:45',
+    details: details({ hotel: 'Harbor Hotel' }) })), /Which accommodation\?/);
+  assert.match(await s.agent().reply('1'), /Harbor Hotel[\s\S]*10:45/);
+  assert.match(await s.request('I meant Juniper Lodge', { op: 'travel.correct', id: null, item: 'Juniper Lodge' }), /Juniper Lodge[\s\S]*2027-02-20 10:45/);
+  const final = (await s.store.read()).trips[0];
+  assert.equal(final.items.at(-1).hotel, final.hotels.find(hotel => hotel.title === 'Juniper Lodge').id);
+  assert.deepEqual(final.items[0], stay);
 });
 
 test('check-in deadlines use ordinary tasks and the existing private reminder scheduler', async t => {
@@ -172,6 +212,65 @@ test('check-in deadlines use ordinary tasks and the existing private reminder sc
   await s.scheduler(message => delivered.push(message)).tick();
   assert.equal(delivered.length, 1);
   assert.match(delivered[0], /Flight check in/u);
+});
+
+test('destination-local itinerary changes keep stable items and recalculate private notifications', async t => {
+  const s = await scenario(t);
+  const trip = await s.trip();
+  const hotel = (room, start, end) => itinerary(trip, { kind: 'accommodation', start, end, status: 'booked',
+    details: details({ hotel: 'Fictional Hotel', room, start_timezone: 'Asia/Singapore' }) });
+  await s.request('Book the recorded twin room', hotel('Twin room', '2027-02-12', '2027-02-14'));
+  await s.request('Record another suite at the same hotel', hotel('Suite', '2027-02-12', '2027-02-14T13:00'));
+  assert.match(await s.request('Record the same suite again', hotel('Suite', '2027-02-12', '2027-02-14T13:00')), /Already in the itinerary/u);
+  const firstRead = (await s.store.read()).trips[0];
+  assert.equal(firstRead.hotels.length, 1);
+  assert.equal(firstRead.items.length, 2);
+  assert.deepEqual(firstRead.items.map(item => item.hotel), [firstRead.hotels[0].id, firstRead.hotels[0].id]);
+  await s.request('Show my trip', show(trip));
+  assert.match(await s.request('Change checkout to ten', itinerary(trip, { item: 'checkout', kind: 'accommodation', end: '10:00' })),
+    /Which accommodation\?[\s\S]*Twin room[\s\S]*Suite/u);
+  assert.match(await s.agent().reply('Twin room'), /Checkout 2027-02-14 10:00 · Asia\/Singapore/u);
+  const reminder = { op: 'travel.reminder', id: trip, item: 'Twin room', kind: 'accommodation', milestone: 'end', lead_minutes: 120, title: null };
+  assert.match(await s.request('Remind me two hours before the twin checkout', reminder), /Scheduled reminder[\s\S]*2027-02-14 07:00/u);
+  assert.match(await s.request('Move twin room checkout to eleven', itinerary(trip, { item: 'Twin room', end: '11:00' })), /Updated 1 linked reminder/u);
+  const changed = await s.store.read();
+  assert.equal(changed.trips[0].items[0].id, firstRead.items[0].id);
+  assert.equal(changed.trips[0].items[1].end, firstRead.items[1].end);
+  assert.equal(changed.reminders[0].nextAt, '2027-02-14T01:00:00.000Z');
+  assert.match(await s.request('Undo the checkout change', { op: 'checklist.undo' }, { skills: ['checklists'] }), /Undid the last trip change/u);
+  assert.equal((await s.store.read()).reminders[0].nextAt, '2027-02-14T00:00:00.000Z');
+  await s.request('Change twin checkout to eleven after all', itinerary(trip, { item: 'Twin room', end: '11:00' }));
+  await s.request('Record another hotel after the twin stay', itinerary(trip, { kind: 'accommodation', start: '2027-02-14', end: '2027-02-15',
+    status: 'booked', details: details({ hotel: 'Sample Lodge' }) }));
+  const withSecondHotel = (await s.store.read()).trips[0];
+  assert.equal(withSecondHotel.hotels.length, 2);
+  assert.notEqual(withSecondHotel.items[2].hotel, withSecondHotel.items[0].hotel);
+  assert.match(await s.request('Leave the suite reminder waiting for time', { ...reminder, item: 'Suite', milestone: 'start' }), /time is still unknown/u);
+  await s.store.change(state => { state.settings.destination = telegram; });
+  s.setTime('2027-02-14T01:00:00.000Z');
+  const delivered = [];
+  await s.scheduler(message => delivered.push(message)).tick();
+  await s.scheduler(message => delivered.push(message)).tick();
+  assert.deepEqual(delivered.map(message => message.includes('Twin room')), [true]);
+});
+
+test('flight direction and activities support partial dates and approximate time without duplicate itinerary entries', async t => {
+  const s = await scenario(t);
+  const trip = await s.trip();
+  await s.request('Record flight SG 101 back from Singapore', itinerary(trip, { kind: 'flight', start: '2027-02-14T23:30', end: '2027-02-14T23:50',
+    details: details({ direction: 'return', flight_number: 'SG 101', from: 'SIN', to: 'BKK', start_timezone: 'Asia/Singapore' }) }));
+  assert.match(await s.request('Return flight moved to the fifteenth', itinerary(trip, { item: 'return flight', kind: 'flight', start: '2027-02-15' })),
+    /Departure · 2027-02-14 23:30 → 2027-02-15 23:30/u);
+  await s.request('Visit the Sample Museum Thursday afternoon', itinerary(trip, { kind: 'activity', title: 'Sample Museum', start: '2027-02-11',
+    details: details({ period: 'afternoon' }) }));
+  const [saved] = (await s.store.read()).trips;
+  assert.equal(saved.items.length, 2);
+  assert.equal(saved.items[0].end, '2027-02-15T23:50');
+  assert.equal(saved.items[0].flight_number, 'SG101');
+  assert.deepEqual(travelMilestones(saved, saved.items[1]).map(({ when, at, period }) => ({ when, at, period })),
+    [{ when: '2027-02-11', at: null, period: 'afternoon' }]);
+  assert.throws(() => travelInstant('2027-11-07T01:30', 'America/New_York'), /ambiguous or unavailable/u);
+  assert.equal(travelInstant('2027-11-07T01:30', '-04:00'), '2027-11-07T05:30:00.000Z');
 });
 
 test('travel research has bounded provider coverage and accepts entry evidence only from configured government pages', async t => {

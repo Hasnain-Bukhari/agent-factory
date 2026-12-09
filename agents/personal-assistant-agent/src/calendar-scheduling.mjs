@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { CalendarError, eventLine, eventTime, eventTiming, privateEvent } from './calendar.mjs';
 import { calendarLabel, calendarRevision, calendarSelection, resolveCalendar, withCalendarWriteLock } from './calendar-selection.mjs';
+import { RecordChoice } from './records.mjs';
 import { addHistory } from './storage.mjs';
 import { dateKey, displayTime, instant, localTime, recurrence, shiftDay, TIMEZONE, windowFor } from './time.mjs';
 
@@ -30,7 +31,7 @@ function cleanTitle(value) {
   return title;
 }
 
-function ruleFor(repeat, count) {
+export function ruleFor(repeat, count) {
   const { interval, unit } = recurrence(repeat) ?? {};
   if (!interval || !Number.isInteger(count) || count < 2 || count > 52) {
     throw new CalendarError('Choose a day, week or month interval and 2 to 52 occurrences.');
@@ -38,7 +39,7 @@ function ruleFor(repeat, count) {
   return ['RRULE:FREQ=' + { day: 'DAILY', week: 'WEEKLY', month: 'MONTHLY' }[unit] + ';INTERVAL=' + interval + ';COUNT=' + count];
 }
 
-function occurrences(fields, rules) {
+export function occurrences(fields, rules) {
   const start = fields.start.date ?? fields.start.dateTime;
   const end = fields.end.date ?? fields.end.dateTime;
   const allDay = Boolean(fields.start.date);
@@ -95,7 +96,7 @@ async function chooseEvent(calendar, action, connection, at) {
   const selector = action.id?.trim();
   const singleDay = action.op === 'calendar.update' && action.search_start?.length === 10
     && action.search_end === shiftDay(action.search_start, 1);
-  if (!selector && !singleDay) throw new CalendarError('Which Calendar event should I use? Give its exact title or event reference.');
+  if (!selector && !singleDay) throw new CalendarError('Which calendar event should I use? Give its name or date.');
   const direct = /^(event|series):(.*)$/.exec(selector ?? '');
   if (direct) {
     if (direct[1] === 'series' && action.scope !== 'series') throw new CalendarError('Use an occurrence reference for a single occurrence.');
@@ -108,8 +109,15 @@ async function chooseEvent(calendar, action, connection, at) {
   const events = await calendar.list(window, { connection });
   const named = selector ? events.filter(event => titleKey(event.title) === titleKey(selector)) : events;
   const candidates = [...new Set(named.map(event => action.scope === 'series' ? event.seriesId ?? event.id : event.id))];
-  if (candidates.length === 0) throw new CalendarError('I could not match that event in the search window. Give its event reference, exact title or date.');
-  if (candidates.length > 1) throw new CalendarError('More than one event matches. Choose an event or series reference.\n' + scheduleLines(named));
+  if (candidates.length === 0) throw new CalendarError('I couldn’t find that event in this date range. What day is it on?');
+  if (candidates.length > 1) {
+    const choices = [...new Map(named.map(event => {
+      const id = action.scope === 'series' ? 'series:' + (event.seriesReference ?? event.reference ?? event.seriesId ?? event.id)
+        : 'event:' + (event.reference ?? event.id);
+      return [id, { ...event, id }];
+    })).values()];
+    throw new RecordChoice(choices, 'id', event => eventLine(event).slice(2), 'Which calendar event?');
+  }
   return calendar.get(candidates[0], connection);
 }
 
@@ -177,7 +185,7 @@ function slotTimes(action, busy, window, at) {
   return results;
 }
 
-export async function readCalendar(calendar, action, at) {
+export async function readCalendar(calendar, action, at, personal = []) {
   calendar = await resolveCalendar(calendar);
   const window = windowFor(action.start, action.end);
   const checking = action.op === 'calendar.check';
@@ -188,10 +196,14 @@ export async function readCalendar(calendar, action, at) {
   }
   const events = await calendar.list(window, { busyOnly: checking || slots });
   const name = calendarLabel(calendar);
-  if (checking) return events.length ? conflictText(calendar, events) : 'No conflicts on your primary ' + name + ' in that window.';
-  if (!slots) return events.length ? name + '\n' + scheduleLines(events) : 'No ' + name + ' events in that window.';
-  const times = slotTimes(action, events, window, at);
-  return times.length ? 'Available windows and suggested times on your primary ' + name + ' (Bangkok)\n'
+  const coverage = [events.length ? name + '\n' + scheduleLines(events) : 'No ' + name + ' events in that window.',
+    personal.length ? 'Personal calendar\n' + personal.slice(0, 12).map(event => eventLine(event)).join('\n') : ''].filter(Boolean).join('\n\n');
+  if (checking) return personal.length ? 'Calendar conflicts\n' + coverage
+    : events.length ? conflictText(calendar, events) : 'No conflicts on your primary ' + name + ' in that window.';
+  if (!slots) return coverage;
+  const busy = [...events, ...personal].sort((a, b) => eventTime(a.start, a.allDay) - eventTime(b.start, b.allDay));
+  const times = slotTimes(action, busy, window, at);
+  return times.length ? 'Available windows and suggested times on your primary ' + name + (personal.length ? ' and personal calendar' : '') + ' (Bangkok)\n'
     + times.map(time => '- ' + displayTime(time.from) + ' to ' + displayTime(time.to)
       + ' · suggested ' + displayTime(time.from) + ' to ' + displayTime(time.suggested)).join('\n')
     : 'No available windows of ' + action.duration_minutes + ' minutes in that search.';
@@ -215,8 +227,9 @@ export function refreshPreparationLink(state, record, link, at) {
   }
   if (JSON.stringify(record.eventLink) === JSON.stringify(link)) return;
   const timeChanged = link.startsAt !== record.eventLink.startsAt;
-  Object.assign(record, { title: prepTitle(link), nextAt: prepDue(link), anchor: prepDue(link), eventLink: link });
+  Object.assign(record, { title: prepTitle(link), eventLink: link });
   if (timeChanged) {
+    record.nextAt = record.anchor = prepDue(link);
     record.status = 'pending';
     record.updatedAt = at;
   } else {
@@ -238,6 +251,7 @@ export async function prepareCalendar(calendar, action, at) {
   }
   if (action.op === 'calendar.create' || action.op === 'calendar.create_series') {
     const body = { summary: cleanTitle(action.title), ...timing(action.start, action.end, at, false) };
+    if (action.location) body.location = cleanTitle(action.location);
     if (action.op === 'calendar.create_series') body.recurrence = ruleFor(action.repeat, action.count);
     if (provider === 'outlook' && body.recurrence?.[0].includes('FREQ=MONTHLY') && Number(action.start.slice(8, 10)) > 28) {
       throw new CalendarError('Choose the 28th or an earlier day of the month for a new repeating Outlook event.');
@@ -245,9 +259,9 @@ export async function prepareCalendar(calendar, action, at) {
     const times = occurrences(body, body.recurrence);
     const conflicts = await conflictsFor(calendar, times, connection);
     if (conflicts.length) return { reply: conflictText(calendar, conflicts) };
-    const description = 'Create ' + body.summary + ' · ' + proposedTiming(body) + ' (Bangkok, no guests)'
+    const description = 'Create ' + body.summary + ' · ' + proposedTiming(body) + ' (Bangkok, no guests)' + (body.location ? ' · ' + body.location : '')
       + (body.recurrence ? ', every ' + action.repeat + ' for ' + action.count + ' occurrences through ' + displayTime(times.at(-1).from) : '');
-    const key = [body.summary.toLowerCase(), times[0].from, times[0].to];
+    const key = [body.summary.toLowerCase(), times[0].from, times[0].to, ...(body.location ? [body.location] : [])];
     if (body.recurrence) key.push(body.recurrence);
     const preview = provider === 'outlook' ? description + ' on ' + name + '.' : description;
     return { write: { op: action.op, id: hash(key).slice(0, 32), body, connection, provider, times, description: preview },
@@ -273,6 +287,7 @@ export async function prepareCalendar(calendar, action, at) {
 
   const body = {};
   if (action.title !== null && cleanTitle(action.title) !== event.title) body.summary = cleanTitle(action.title);
+  if (action.location != null && action.location.trim() !== (event.location ?? '')) body.location = action.location.trim() ? cleanTitle(action.location) : '';
   if (action.start !== null || action.end !== null) {
     let dates;
     if (action.start?.length === 10 && action.end === null) {
@@ -305,6 +320,7 @@ export async function prepareCalendar(calendar, action, at) {
     if (conflicts.length) return { reply: conflictText(calendar, conflicts) };
   }
   const changes = [body.summary && 'title to ' + body.summary, body.start && 'time to ' + proposedTiming(body),
+    Object.hasOwn(body, 'location') && (body.location ? 'location to ' + body.location : 'remove location'),
     body.recurrence && 'repeat every ' + action.repeat + ' for ' + action.count + ' occurrences'].filter(Boolean).join(', ');
   const description = 'Update ' + scope + ' · ' + target + ' · ' + changes
     + (body.start ? '. Pending preparation reminders linked to this event will follow the updated start.' : '');
@@ -317,6 +333,7 @@ function verifiedEvent(event, job) {
   return (job.provider === 'outlook' ? event.transactionId === id && event.editable : event.id === id)
     && !gone(event) && (op !== 'calendar.update' || event.marker === key)
     && (!body.summary || body.summary === event.title) && (!body.start || sameDates(body, event))
+    && (!Object.hasOwn(body, 'location') || body.location === (event.location ?? ''))
     && (!body.recurrence || JSON.stringify(seriesShape(body.recurrence)) === JSON.stringify(seriesShape(event.recurrence)));
 }
 
@@ -347,7 +364,17 @@ async function writeOutcome(store, key, status, at, reply, event) {
     const job = state.calendarWrites[key];
     Object.assign(job, { status, updatedAt: at });
     addHistory(state, at, job.op, job.id, status);
-    if (event === undefined) return;
+    if (event && status === 'completed') {
+      const expiresAt = iso(Date.parse(at) + 30 * minute);
+      const turn = state.conversations[job.origin] ??= { refs: [], clarification: null, expiresAt };
+      (turn.focus ??= {}).externalCalendar = { id: 'event:' + (event.reference ?? event.id), title: event.title,
+        start: event.start, end: event.end, expiresAt };
+      if (Object.hasOwn(job, 'parent')) {
+        const parents = state.calendarParents ??= {};
+        parents[calendarParentKey(job.connection, event.id)] = { parent: job.parent, connection: job.connection, id: event.id };
+      }
+    }
+    if (event === undefined || job.scope === 'series') return;
     const retrying = new Set(Object.values(state.deliveries).filter(delivery => delivery.status === 'retry' && delivery.eventLink)
       .map(delivery => delivery.subject));
     for (const record of state.reminders) {
@@ -360,6 +387,8 @@ async function writeOutcome(store, key, status, at, reply, event) {
   return reply;
 }
 
+export const calendarParentKey = (connection, id) => hash([connection, id]);
+
 export async function applyCalendarWrite({ calendar, store, key, origin, expiresAt, now, selectionRevision = null }) {
   return withCalendarWriteLock(store, async () => {
     const state = await store.read();
@@ -371,7 +400,7 @@ export async function applyCalendarWrite({ calendar, store, key, origin, expires
     calendar = await resolveCalendar(calendar);
     const name = calendarLabel(calendar);
     const stop = reply => writeOutcome(store, key, 'stopped', now(), reply);
-    const complete = (reply, event) => writeOutcome(store, key, 'completed', now(), reply, job.scope === 'series' ? undefined : event);
+    const complete = (reply, event) => writeOutcome(store, key, 'completed', now(), reply, event);
     const retry = detail => detail + '\nReference ' + key + '. Ask to retry it from this conversation to verify or request a fresh approval.';
     const expired = () => now() >= expiresAt;
     const creation = ['calendar.create', 'calendar.create_series'].includes(job.op);
@@ -386,7 +415,7 @@ export async function applyCalendarWrite({ calendar, store, key, origin, expires
       if (!creation || job.attempted) {
         event = creation && calendar.findCreated ? await calendar.findCreated(job.id, job.connection) : await calendar.get(job.id, job.connection);
         if (job.attempted && job.op === 'calendar.cancel' && event.status === 'cancelled') return complete('Google Calendar confirms cancellation · [event:' + job.id + ']', null);
-        if (job.attempted && job.op !== 'calendar.cancel' && event.editable && verifiedEvent(event, job)) return complete(summary(label, event), creation ? undefined : event);
+        if (job.attempted && job.op !== 'calendar.cancel' && event.editable && verifiedEvent(event, job)) return complete(summary(label, event), event);
         if (job.attempted && job.provider === 'outlook') {
           return retry('Outlook Calendar could not verify the earlier creation. Review the calendar directly. The assistant will keep the submission claim.');
         }
@@ -422,7 +451,7 @@ export async function applyCalendarWrite({ calendar, store, key, origin, expires
         await calendar.cancel(job.id, event.etag, job.connection);
         return complete('Cancelled on Google Calendar · [event:' + job.id + ']', null);
       }
-      if (verifiedEvent(event, job)) return complete(summary(label, event), creation ? undefined : event);
+      if (verifiedEvent(event, job)) return complete(summary(label, event), event);
       return retry(name + ' returned details that did not verify the write.');
     } catch (error) {
       if (error.status === 412) return stop('Google Calendar rejected the write because the event changed. Review it and ask again.');

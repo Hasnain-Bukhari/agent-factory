@@ -413,9 +413,8 @@ test('a delivered alert can be snoozed once and a recurring task rearms its adva
   assert.equal(sent.filter(text => /Take out the recycling/.test(text)).length, 2);
   await agent.reply('Recycling is done');
   s.register('Cancel my recycling alert', ['reminders'], plan({ op: 'reminder.cancel', id: reminder.id }));
-  const preview = await agent.reply('Cancel my recycling alert');
-  assert.equal((await s.store.read()).reminders.find(item => item.id === reminder.id).status, 'pending');
-  assert.match(await agent.reply(confirm(preview)), /Cancelled reminder/);
+  assert.match(await agent.reply('Cancel my recycling alert'), /Cancelled reminder/);
+  assert.equal((await s.store.read()).reminders.find(item => item.id === reminder.id).status, 'cancelled');
   s.setTime('2027-02-14T02:00:00.000Z');
   await scheduler.tick();
   assert.equal(sent.length, 4);
